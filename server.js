@@ -22,8 +22,40 @@ function resetDb() {
     dispatches: [],
     seq: 1,
   };
+  live = { vehicles: {}, dispatches: {} };
 }
+let live;
 resetDb();
+
+// ---------- realtime (local mode): Server-Sent Events ----------
+const sseClients = new Set();
+function broadcast(msg) {
+  const line = `data: ${JSON.stringify(msg)}\n\n`;
+  for (const c of sseClients) c.write(line);
+}
+setInterval(() => { for (const c of sseClients) c.write(': ping\n\n'); }, 25000);
+
+// compact dispatch record shared with driver app and tracking page
+function liteDispatch(d) {
+  return {
+    id: d.id,
+    vehicle_id: d.vehicle.id,
+    callsign: d.vehicle.callsign,
+    vehicle_type: d.vehicle.type,
+    driver: db.vehicles.find((v) => v.id === d.vehicle.id)?.driver || null,
+    incident: { type: d.incident.type, severity: d.incident.severity, address: d.incident.address || null, lat: d.incident.lat, lng: d.incident.lng },
+    hospital: d.hospital ? { name: d.hospital.name, lat: d.hospital.lat, lng: d.hospital.lng } : null,
+    status: 'en_route_scene',
+    eta_s: d.toScene.eta_s,
+    distance_m: d.toScene.distance_m,
+    eta_hospital: d.toHospital ? d.toHospital.eta_s : null,
+    route_scene: d.toScene.geometry.coordinates,
+    route_hospital: d.toHospital ? d.toHospital.geometry.coordinates : null,
+    by: 'server',
+    created_at: Date.now(),
+    updated_at: Date.now(),
+  };
+}
 
 // incident type -> which vehicle goes and which hospital speciality is needed
 const TYPES = {
@@ -171,6 +203,9 @@ async function dispatch({ lat, lng, type, severity, address }) {
   };
   db.incidents.push(incident);
   db.dispatches.push(d);
+  d.lite = liteDispatch(d);
+  live.dispatches[d.id] = d.lite;
+  broadcast({ type: 'dispatch', d: d.lite });
   return d;
 }
 
@@ -201,7 +236,8 @@ function readBody(req) {
 }
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
 function serveStatic(req, res) {
-  const urlPath = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+  let urlPath = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+  if (urlPath === '/driver' || urlPath === '/track') urlPath += '.html';   // pretty URLs
   const file = path.normalize(path.join(PUBLIC_DIR, urlPath === '/' ? 'index.html' : urlPath));
   if (!file.startsWith(PUBLIC_DIR)) return send(res, 403, { error: 'Forbidden' });
   fs.readFile(file, (err, buf) => {
@@ -240,7 +276,47 @@ const server = http.createServer(async (req, res) => {
       const j = await getJSON(`${NOMINATIM}/search?format=json&limit=5&bounded=1&viewbox=77.45,13.10,77.80,12.85&q=${encodeURIComponent(q)}`);
       return send(res, 200, { results: j.map((r) => ({ name: r.display_name, lat: +r.lat, lng: +r.lon })) });
     }
-    if (req.method === 'POST' && p === '/api/reset') { resetDb(); return send(res, 200, { ok: true }); }
+    if (req.method === 'POST' && p === '/api/reset') { resetDb(); broadcast({ type: 'reset' }); return send(res, 200, { ok: true }); }
+
+    // ----- realtime / live tracking -----
+    if (req.method === 'GET' && p === '/api/config') return send(res, 200, { publicUrl: process.env.PUBLIC_URL || null });
+    if (req.method === 'GET' && p === '/api/rt/stream') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+      res.write(`data: ${JSON.stringify({ type: 'snapshot', vehicles: live.vehicles, dispatches: live.dispatches })}\n\n`);
+      sseClients.add(res);
+      req.on('close', () => sseClients.delete(res));
+      return;
+    }
+    if (req.method === 'POST' && p === '/api/rt/location') {
+      const b = await readBody(req);
+      const v = db.vehicles.find((x) => x.id === b.vehicle_id);
+      if (!v || typeof b.lat !== 'number' || typeof b.lng !== 'number') throw httpError(400, 'vehicle_id, lat, lng required');
+      const l = { lat: b.lat, lng: b.lng, heading: b.heading ?? null, speed: b.speed ?? null, accuracy: b.accuracy ?? null, source: b.source || 'gps', ts: b.ts || Date.now() };
+      if (l.source === 'gps' && v.status === 'available') { v.lat = l.lat; v.lng = l.lng; }   // real position used for next dispatch
+      if (!b.quiet) { live.vehicles[v.id] = l; broadcast({ type: 'location', vehicle_id: v.id, live: l }); }
+      return send(res, 200, { ok: true });
+    }
+    const rd = p.match(/^\/api\/rt\/dispatch\/(D\d+)$/);
+    if (req.method === 'POST' && rd) {
+      const b = await readBody(req);
+      const quiet = b.quiet; delete b.quiet;
+      const cur = live.dispatches[rd[1]] || {};
+      const merged = { ...cur, ...b, id: rd[1] };
+      if (!quiet) { live.dispatches[rd[1]] = merged; broadcast({ type: 'dispatch', d: merged }); }
+      const full = db.dispatches.find((x) => x.id === rd[1]);
+      if (full && b.status) {
+        if (b.status === 'completed') completeDispatch(rd[1]);
+        else full.status = b.status;
+      }
+      return send(res, 200, { ok: true });
+    }
+    if (req.method === 'GET' && p === '/api/eta') {
+      const [fl, fg] = (url.searchParams.get('from') || '').split(',').map(Number);
+      const [tl, tg] = (url.searchParams.get('to') || '').split(',').map(Number);
+      if ([fl, fg, tl, tg].some(Number.isNaN)) throw httpError(400, 'from=lat,lng&to=lat,lng required');
+      const r = await route({ lat: fl, lng: fg }, { lat: tl, lng: tg });
+      return send(res, 200, { eta_s: r.eta_s, distance_m: r.distance_m, coordinates: r.geometry.coordinates, source: r.source });
+    }
     if (p.startsWith('/api/')) return send(res, 404, { error: 'Unknown endpoint' });
     return serveStatic(req, res);
   } catch (e) {

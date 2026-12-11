@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b0f17" />
+  <title>Track your emergency unit · EVRS</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="vendor/leaflet/leaflet.css" />
+  <link rel="stylesheet" href="mobile.css" />
+</head>
+<body>
+  <div class="screen">
+    <div class="topbar">
+      <div class="logo">+</div>
+      <div><b>Live tracking</b><small id="sub">Emergency Vehicle Routing System</small></div>
+      <span id="livePill" class="pill"><i></i>CONNECTING</span>
+    </div>
+    <div id="map"></div>
+    <div class="sheet">
+      <div class="handle"></div>
+      <div id="sheet"><div class="muted">Loading…</div></div>
+    </div>
+  </div>
+  <script src="vendor/leaflet/leaflet.js"></script>
+  <script type="module" src="track.js"></script>
+</body>
+</html>

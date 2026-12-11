@@ -21,7 +21,7 @@
           <h1>EVRS</h1>
           <p>Emergency Vehicle Routing System</p>
         </div>
-        <span class="live"><i></i>LIVE</span>
+        <span class="live" title="Realtime backend"><i></i>LIVE · <span id="rtMode">…</span></span>
       </header>
 
       <section class="card">
@@ -59,7 +59,7 @@
       </button>
 
       <section class="card">
-        <div class="card-title">Quick demo scenarios</div>
+        <div class="card-title">Quick demo scenarios <a id="driverLink" class="link" href="/driver" target="_blank">Driver app ↗</a></div>
         <div class="scenarios">
           <button data-scn="0">Cardiac arrest · Ejipura</button>
           <button data-scn="1">Road accident · Silk Board</button>
@@ -113,6 +113,6 @@
   </div>
 
   <script src="vendor/leaflet/leaflet.js"></script>
-  <script src="app.js"></script>
+  <script type="module" src="app.js"></script>
 </body>
 </html>

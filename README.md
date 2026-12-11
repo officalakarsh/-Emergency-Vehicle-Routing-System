@@ -11,6 +11,23 @@ node server.js
 # open http://localhost:3000
 ```
 
+## Live GPS tracking (like delivery apps)
+
+| Page | Who | What it does |
+| --- | --- | --- |
+| `/` | Control room | Dashboard: dispatch, every unit on the map, switches to the driver's real GPS when the driver app is online |
+| `/driver` | Ambulance driver (phone) | Start shift, shares GPS every 2 s, receives jobs, route + Google Maps navigation, Arrived / To hospital / Handed over buttons. **Demo mode** drives the route without moving. |
+| `/track?id=D1` | Caller / family | Live map of the assigned unit, ETA, progress steps, driver name |
+
+Realtime backend: **Firebase Realtime Database** if `public/firebase-config.js` has your config, otherwise **local mode** (the Node server streams updates with Server-Sent Events). Same pages, same data model:
+
+```
+vehicles/{id}/live   { lat, lng, heading, speed, accuracy, source: 'gps'|'sim', ts }
+dispatches/{id}      { status, eta_s, route_scene, route_hospital, driver, incident, hospital, ... }
+```
+
+Phones only share GPS on **https** pages, so open the driver app through a public https link (e.g. a Cloudflare tunnel: `cloudflared tunnel --url http://localhost:3000`, then start the server with `PUBLIC_URL=<that link>` so tracking links use it).
+
 ## How it works
 
 ```

@@ -26,7 +26,7 @@ button { font: inherit; color: inherit; cursor: pointer; border: 0; background: 
 .logo { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; background: linear-gradient(135deg, var(--red), #c81d3a); box-shadow: 0 6px 20px rgba(255, 77, 94, .4); }
 .brand h1 { font-size: 19px; font-weight: 800; letter-spacing: .5px; }
 .brand p { color: var(--muted); font-size: 12px; }
-.live { margin-left: auto; font-size: 11px; font-weight: 700; color: var(--green); display: flex; align-items: center; gap: 6px; letter-spacing: 1px; }
+.live { white-space: nowrap; margin-left: auto; font-size: 11px; font-weight: 700; color: var(--green); display: flex; align-items: center; gap: 6px; letter-spacing: 1px; }
 .live i { width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 0 rgba(49, 208, 160, .7); animation: ping 1.8s infinite; }
 @keyframes ping { 70% { box-shadow: 0 0 0 8px rgba(49, 208, 160, 0); } 100% { box-shadow: 0 0 0 0 rgba(49, 208, 160, 0); } }
 
@@ -169,3 +169,10 @@ tr.win td:first-child { box-shadow: inset 3px 0 0 var(--green); }
   .stage { height: 70vh; }
   .active-panel { width: auto; left: 14px; }
 }
+
+/* ---------- live GPS ---------- */
+.mk.gps { box-shadow: 0 0 0 4px rgba(49, 208, 160, .55), 0 3px 10px rgba(0, 0, 0, .5); }
+.tag.src.gps { background: rgba(49, 208, 160, .16); color: var(--green); }
+.btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.trk-url { font-size: 11px; color: var(--muted); word-break: break-all; margin-top: 6px; font-family: 'JetBrains Mono', monospace; }
+a.link { text-decoration: none; }

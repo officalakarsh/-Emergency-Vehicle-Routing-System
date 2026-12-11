@@ -1,5 +1,8 @@
-// EVRS front end: Leaflet map, dispatch form, live route animation.
-(() => {
+// EVRS front end: Leaflet map, dispatch form, live route animation, live GPS tracking.
+import { initRealtime } from './rt.js';
+import { addBaseMap } from './map-base.js';
+
+(async () => {
   const $ = (s) => document.querySelector(s);
   const $$ = (s) => [...document.querySelectorAll(s)];
   const ICON = { ambulance: '🚑', fire: '🚒', police: '🚓' };
@@ -15,38 +18,18 @@
   // ---------------- map ----------------
   const map = L.map('map', { zoomControl: false }).setView([12.965, 77.605], 12.5);
   L.control.zoom({ position: 'bottomright' }).addTo(map);
-  // ---- base map: tries each provider in order, switches automatically if tiles fail ----
-  // Optional: paste a free MapTiler key (https://cloud.maptiler.com) to use it first.
-  const MAPTILER_KEY = '';
-  const OSM_ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
-  const PROVIDERS = [
-    MAPTILER_KEY && { url: `https://api.maptiler.com/maps/streets-v2-dark/{z}/{x}/{y}.png?key=${MAPTILER_KEY}`, attr: '&copy; MapTiler ' + OSM_ATTR, dark: false },
-    { url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', attr: OSM_ATTR, dark: true },
-    { url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', attr: 'Tiles &copy; Esri', dark: true },
-    { url: 'https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png', attr: OSM_ATTR + ', HOT', dark: true },
-  ].filter(Boolean);
-  let providerIdx = 0, baseLayer = null;
-  function useProvider(i) {
-    if (baseLayer) map.removeLayer(baseLayer);
-    const p = PROVIDERS[i];
-    let errors = 0, loaded = 0;
-    baseLayer = L.tileLayer(p.url, { maxZoom: 19, className: p.dark ? 'dark-tiles' : '', attribution: `${p.attr} · Routing: OSRM` });
-    baseLayer.on('tileload', () => { loaded++; });
-    baseLayer.on('tileerror', () => {
-      errors++;
-      if (errors >= 4 && loaded < errors && providerIdx < PROVIDERS.length - 1) {
-        providerIdx++; console.warn('Map tiles failing, switching provider to', PROVIDERS[providerIdx].url);
-        useProvider(providerIdx);
-      }
-    });
-    baseLayer.addTo(map).bringToBack();
-  }
-  useProvider(0);
+  addBaseMap(map);
+  const rt = await initRealtime();
+  const cfg = await fetch('/api/config').then((r) => r.json()).catch(() => ({}));
+  const publicBase = cfg.publicUrl || location.origin;
+  $('#rtMode').textContent = rt.mode === 'firebase' ? 'Firebase' : 'Local';
+  $('#driverLink').href = publicBase + '/driver';
 
-  const vehicleIcon = (v, moving) => L.divIcon({
+  const vehicleIcon = (v, moving, gps) => L.divIcon({
     className: '', iconSize: [30, 30], iconAnchor: [15, 15],
-    html: `<div class="mk ${v.type} ${v.status !== 'available' && !moving ? 'busy' : ''} ${moving ? 'moving' : ''}" style="width:30px;height:30px">${ICON[v.type]}</div>`,
+    html: `<div class="mk ${v.type} ${v.status !== 'available' && !moving ? 'busy' : ''} ${moving ? 'moving' : ''} ${gps ? 'gps' : ''}" style="width:30px;height:30px">${ICON[v.type]}</div>`,
   });
+  const gpsFresh = (rec) => rec && rec.gpsTs && Date.now() - rec.gpsTs < 20000;
   const hospitalIcon = (h) => L.divIcon({ className: '', iconSize: [28, 28], iconAnchor: [14, 14], html: `<div class="mk-h ${h.free_beds <= 0 ? 'full' : ''}">H</div>` });
   const stationIcon = L.divIcon({ className: '', iconSize: [12, 12], iconAnchor: [6, 6], html: '<div class="mk-s"></div>' });
   const incidentIcon = (resolved) => L.divIcon({ className: '', iconSize: [22, 22], iconAnchor: [11, 11], html: `<div class="incident-pin ${resolved ? 'resolved' : ''}"></div>` });
@@ -78,7 +61,8 @@
       let rec = state.vehicles[v.id];
       if (!rec) rec = state.vehicles[v.id] = { marker: L.marker([v.lat, v.lng], { icon: vehicleIcon(v) }).addTo(map) };
       rec.data = v;
-      if (!rec.moving) rec.marker.setLatLng([v.lat, v.lng]).setIcon(vehicleIcon(v));
+      if (!rec.moving && !gpsFresh(rec)) rec.marker.setLatLng([v.lat, v.lng]).setIcon(vehicleIcon(v));
+      else if (!rec.moving) rec.marker.setIcon(vehicleIcon(v, false, true));
       rec.marker.bindPopup(`<b>${v.callsign}</b><br>${v.type} · <b>${v.status}</b>`);
     });
     renderKpis();
@@ -203,8 +187,10 @@
       d, rec, incidentMarker, sceneLine, hospLine,
       legs: { scene: prepLeg(d.toScene), hosp: d.toHospital ? prepLeg(d.toHospital) : null },
       phase: 'scene', pauseLeft: 0, el: renderCard(d),
+      mode: 'sim', lastPush: 0, lastEta: 0,
     };
     state.dispatches[d.id] = entry;
+    if (rt.mode === 'firebase' && d.lite) rt.publishDispatch(d.lite);
     state.history.push(d.toScene.eta_s);
     log(`<b>${d.vehicle.callsign}</b> → ${TYPE_LABEL[d.incident.type]} (sev ${d.incident.severity}), ETA ${fmtMin(d.toScene.eta_s)}${d.hospital ? `, then ${d.hospital.name}` : ''}`, 'ok');
     if (d.fastestBeatNearest) log(`Nearest unit ${d.nearestByDistance} was <b>not</b> the fastest by road`, 'warn');
@@ -226,18 +212,25 @@
         ${d.hospital ? `<dt>Hospital</dt><dd>${d.hospital.name}</dd><dt>Beds left</dt><dd>${d.hospital.free_beds}</dd>` : ''}
       </dl>
       ${d.fastestBeatNearest ? `<div class="insight">✓ Beat nearest unit ${d.nearestByDistance} on real road time</div>` : ''}
-      <button class="why">Why this unit and hospital?</button>`;
+      <div class="btn-row"><button class="why">Why this unit?</button><button class="why trk">Tracking link ↗</button></div>
+      <div class="trk-url" data-k="trk"></div>`;
     el.querySelector('.why').onclick = () => openModal(d);
+    el.querySelector('.trk').onclick = async () => {
+      const url = `${publicBase}/track?id=${d.id}`;
+      try { await navigator.clipboard.writeText(url); toast('Tracking link copied'); } catch {}
+      el.querySelector('[data-k="trk"]').textContent = url;
+      window.open(url, '_blank');
+    };
     $('#active').prepend(el);
     return el;
   }
 
   let last = performance.now();
   function tick(now) {
-    const dt = Math.min(100, now - last); last = now;
+    const dt = Math.min(document.hidden ? 1100 : 100, now - last); last = now;
     const speed = +$('#speed').value;
     for (const e of Object.values(state.dispatches)) {
-      if (e.phase === 'done') continue;
+      if (e.phase === 'done' || e.mode === 'gps') continue;
       const q = (k) => e.el.querySelector(`[data-k="${k}"]`);
       if (e.phase === 'onscene') {
         e.pauseLeft -= dt;
@@ -248,13 +241,17 @@
           e.sceneLine.setStyle({ opacity: .25 });
           e.hospLine.setStyle({ opacity: .95, dashArray: null, weight: 5 });
           log(`${e.d.vehicle.callsign} leaving scene for ${e.d.hospital.name}`);
+          rt.updateDispatch(e.d.id, { status: 'en_route_hospital', eta_s: e.legs.hosp.eta, by: 'dashboard' });
         }
         continue;
       }
       const leg = e.legs[e.phase];
       const legMs = Math.max(5000, (leg.eta * 1000) / speed);
       leg.progress = Math.min(1, leg.progress + dt / legMs);
-      e.rec.marker.setLatLng(along(leg, leg.progress));
+      const pos = along(leg, leg.progress);
+      e.rec.marker.setLatLng(pos);
+      if (now - e.lastPush > 1000) { e.lastPush = now; rt.pushLocation(e.d.vehicle.id, { lat: pos[0], lng: pos[1], speed: 40, source: 'sim', ts: Date.now() }); }
+      if (now - e.lastEta > 2000) { e.lastEta = now; rt.updateDispatch(e.d.id, { eta_s: Math.round(leg.eta * (1 - leg.progress)), by: 'dashboard' }); }
       q('eta').innerHTML = `${fmtClock(leg.eta * (1 - leg.progress))}<small>${e.phase === 'scene' ? 'to scene' : 'to hospital'}</small>`;
       q('bar').style.width = `${leg.progress * 100}%`;
       if (leg.progress >= 1) {
@@ -262,12 +259,14 @@
           e.phase = 'onscene'; e.pauseLeft = 2500;
           q('phase').className = 'tag onscene'; q('phase').textContent = 'On scene';
           log(`${e.d.vehicle.callsign} arrived on scene`, 'ok');
+          rt.updateDispatch(e.d.id, { status: 'on_scene', eta_s: 0, by: 'dashboard' });
         } else finish(e);
       }
     }
-    requestAnimationFrame(tick);
   }
-  requestAnimationFrame(tick);
+  // animation frames pause in background tabs, so fall back to a 1 s timer there
+  (function loop() { if (!document.hidden) tick(performance.now()); requestAnimationFrame(loop); })();
+  setInterval(() => { if (document.hidden) tick(performance.now()); }, 1000);
 
   async function finish(e) {
     e.phase = 'done';
@@ -276,6 +275,7 @@
     q('eta').innerHTML = `00:00<small>${e.d.hospital ? 'patient delivered' : 'on scene, resolved'}</small>`;
     e.incidentMarker.setIcon(incidentIcon(true));
     log(`${e.d.vehicle.callsign} ${e.d.hospital ? `delivered patient to ${e.d.hospital.name}` : 'resolved incident'}; unit available again`, 'ok');
+    if (e.mode !== 'gps') rt.updateDispatch(e.d.id, { status: 'completed', eta_s: 0, by: 'dashboard' });
     try { await api(`/api/dispatches/${e.d.id}/complete`, { method: 'POST' }); } catch (err) { log(err.message, 'err'); }
     e.rec.moving = false;
     await refreshState().catch(() => {});
@@ -320,6 +320,49 @@
   function fmtMin(s) { return s >= 3600 ? `${(s / 3600).toFixed(1)} h` : `${Math.max(1, Math.round(s / 60))} min`; }
   function fmtClock(s) { s = Math.max(0, Math.round(s)); return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; }
   function escapeHtml(s) { return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+
+  // ---------------- live GPS from driver phones ----------------
+  const PHASE = { en_route_scene: ['scene', 'tag scene', 'En route'], on_scene: ['onscene', 'tag onscene', 'On scene'], en_route_hospital: ['hosp', 'tag hosp', 'To hospital'] };
+  const activeFor = (vid) => Object.values(state.dispatches).find((e) => e.d.vehicle.id === vid && e.phase !== 'done');
+  function toGpsMode(e, why) {
+    if (e.mode === 'gps') return;
+    e.mode = 'gps';
+    const src = e.el.querySelector('.tag.src'); src.textContent = 'LIVE GPS'; src.classList.add('gps');
+    log(`<b>${e.d.vehicle.callsign}</b> is now tracked by ${why}`, 'ok');
+  }
+  rt.onLocations((vid, l) => {
+    if (l.source !== 'gps') return;                 // ignore our own simulated positions
+    const rec = state.vehicles[vid]; if (!rec) return;
+    const firstFix = !gpsFresh(rec);
+    rec.gpsTs = Date.now();
+    rec.marker.setLatLng([l.lat, l.lng]);
+    const e = activeFor(vid);
+    if (e) { toGpsMode(e, l.demo ? "the driver app (demo GPS)" : "the driver's phone GPS"); rec.marker.setIcon(vehicleIcon(rec.data, true, true)); }
+    else if (firstFix) { rec.marker.setIcon(vehicleIcon(rec.data, false, true)); log(`${rec.data.callsign} driver came online with live GPS`, 'ok'); }
+  });
+  rt.onDispatches((x) => {
+    const e = state.dispatches[x.id];
+    if (!e || e.phase === 'done') return;
+    if (x.by === 'driver') toGpsMode(e, 'the driver app');
+    if (e.mode !== 'gps') return;
+    const q = (k) => e.el.querySelector(`[data-k="${k}"]`);
+    if (x.status === 'completed') return finish(e);
+    const ph = PHASE[x.status];
+    if (ph && e.phase !== ph[0]) {
+      e.phase = ph[0]; q('phase').className = ph[1]; q('phase').textContent = ph[2];
+      e.legEta = x.eta_s;
+      if (ph[0] === 'onscene') log(`${e.d.vehicle.callsign} arrived on scene`, 'ok');
+      if (ph[0] === 'hosp' && e.hospLine) {
+        q('barwrap').classList.add('hosp'); e.sceneLine.setStyle({ opacity: .25 }); e.hospLine.setStyle({ opacity: .95, dashArray: null, weight: 5 });
+        log(`${e.d.vehicle.callsign} leaving scene for ${e.d.hospital.name}`);
+      }
+    }
+    if (typeof x.eta_s === 'number') {
+      e.legEta = Math.max(e.legEta || 0, x.eta_s);
+      q('eta').innerHTML = `${fmtClock(x.eta_s)}<small>${e.phase === 'hosp' ? 'to hospital' : e.phase === 'onscene' ? 'on scene' : 'to scene'} · live</small>`;
+      q('bar').style.width = `${e.legEta ? (1 - x.eta_s / e.legEta) * 100 : 0}%`;
+    }
+  });
 
   refreshState(true).then(() => {
     log(`System online: ${Object.keys(state.vehicles).length} units, ${Object.keys(state.hospitals).length} hospitals loaded`, 'ok');
