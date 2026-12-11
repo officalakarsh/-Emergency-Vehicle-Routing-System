@@ -19,30 +19,31 @@ function listeners() {
   };
 }
 
-async function firebaseBackend(cfg) {
+async function firebaseBackend(cfg, run) {
   const V = '10.12.2';
   const { initializeApp } = await import(`https://www.gstatic.com/firebasejs/${V}/firebase-app.js`);
   const { getDatabase, ref, set, update, onChildAdded, onChildChanged } = await import(`https://www.gstatic.com/firebasejs/${V}/firebase-database.js`);
   const db = getDatabase(initializeApp(cfg));
+  const P = (p) => `runs/${run}/${p}`;   // per-run namespace
   const L = listeners();
   const onVeh = (snap) => { const v = snap.val(); if (v && v.live) L.emitLoc(snap.key, v.live); };
-  onChildAdded(ref(db, 'vehicles'), onVeh);
-  onChildChanged(ref(db, 'vehicles'), onVeh);
+  onChildAdded(ref(db, P('vehicles')), onVeh);
+  onChildChanged(ref(db, P('vehicles')), onVeh);
   const onDisp = (snap) => { const d = snap.val(); if (d) L.emitDisp(d); };
-  onChildAdded(ref(db, 'dispatches'), onDisp);
-  onChildChanged(ref(db, 'dispatches'), onDisp);
+  onChildAdded(ref(db, P('dispatches')), onDisp);
+  onChildChanged(ref(db, P('dispatches')), onDisp);
   let serverSync = 0;
   return {
     mode: 'firebase',
     pushLocation(id, live) {
-      set(ref(db, `vehicles/${id}/live`), live);
+      set(ref(db, P(`vehicles/${id}/live`)), live);
       // keep the server's copy roughly current so new dispatches use real positions
       if (live.source === 'gps' && Date.now() - serverSync > 5000) { serverSync = Date.now(); post('/api/rt/location', { vehicle_id: id, ...live, quiet: true }); }
     },
-    publishDispatch(d) { set(ref(db, `dispatches/${d.id}`), d); },
+    publishDispatch(d) { set(ref(db, P(`dispatches/${d.id}`)), d); },
     updateDispatch(id, patch) {
       const p = { ...patch, updated_at: Date.now() };
-      update(ref(db, `dispatches/${id}`), p);
+      update(ref(db, P(`dispatches/${id}`)), p);
       if (patch.status) post(`/api/rt/dispatch/${id}`, { status: patch.status, quiet: true });
     },
     onLocations(cb) { L.loc.add(cb); },
@@ -73,8 +74,16 @@ function localBackend() {
 }
 
 export async function initRealtime() {
+  const cfg = await fetch('/api/config', { signal: AbortSignal.timeout(5000) }).then((x) => x.json()).catch(() => ({}));
+  // server restarted or demo reset -> reload so every screen joins the new run
+  if (cfg.runId) setInterval(async () => {
+    const c = await fetch('/api/config').then((x) => x.json()).catch(() => null);
+    if (c && c.runId && c.runId !== cfg.runId) location.reload();
+  }, 5000);
   if (firebaseConfig && firebaseConfig.databaseURL) {
-    try { return await firebaseBackend(firebaseConfig); }
+    // never let a slow/blocked Firebase SDK download hang the page: give it 8 s, then use local mode
+    const timeout = new Promise((_, rej) => setTimeout(() => rej(new Error('Firebase timed out')), 8000));
+    try { return await Promise.race([firebaseBackend(firebaseConfig, cfg.runId || 'default'), timeout]); }
     catch (e) { console.error('Firebase failed, falling back to local mode', e); }
   }
   return localBackend();

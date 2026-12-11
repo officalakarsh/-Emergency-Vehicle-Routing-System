@@ -23,7 +23,9 @@ function resetDb() {
     seq: 1,
   };
   live = { vehicles: {}, dispatches: {} };
+  runId = Date.now().toString(36);   // each run/reset gets its own Firebase space, so old demo data never leaks in
 }
+let runId;
 let live;
 resetDb();
 
@@ -237,7 +239,7 @@ function readBody(req) {
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
 function serveStatic(req, res) {
   let urlPath = decodeURIComponent(new URL(req.url, 'http://x').pathname);
-  if (urlPath === '/driver' || urlPath === '/track') urlPath += '.html';   // pretty URLs
+  if (urlPath === '/driver' || urlPath === '/track' || urlPath === '/classic') urlPath += '.html';   // pretty URLs
   const file = path.normalize(path.join(PUBLIC_DIR, urlPath === '/' ? 'index.html' : urlPath));
   if (!file.startsWith(PUBLIC_DIR)) return send(res, 403, { error: 'Forbidden' });
   fs.readFile(file, (err, buf) => {
@@ -279,7 +281,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && p === '/api/reset') { resetDb(); broadcast({ type: 'reset' }); return send(res, 200, { ok: true }); }
 
     // ----- realtime / live tracking -----
-    if (req.method === 'GET' && p === '/api/config') return send(res, 200, { publicUrl: process.env.PUBLIC_URL || null });
+    if (req.method === 'GET' && p === '/api/config') return send(res, 200, { publicUrl: process.env.PUBLIC_URL || null, runId });
     if (req.method === 'GET' && p === '/api/rt/stream') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
       res.write(`data: ${JSON.stringify({ type: 'snapshot', vehicles: live.vehicles, dispatches: live.dispatches })}\n\n`);
