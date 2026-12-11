@@ -1,0 +1,11 @@
+[
+  { "id": "S1", "name": "Central Ambulance Hub (MG Road)", "type": "ambulance", "lat": 12.9756, "lng": 77.6050 },
+  { "id": "S2", "name": "Koramangala EMS Base", "type": "ambulance", "lat": 12.9352, "lng": 77.6245 },
+  { "id": "S3", "name": "Malleshwaram EMS Base", "type": "ambulance", "lat": 13.0035, "lng": 77.5710 },
+  { "id": "S4", "name": "Jayanagar EMS Base", "type": "ambulance", "lat": 12.9250, "lng": 77.5938 },
+  { "id": "S5", "name": "Indiranagar EMS Base", "type": "ambulance", "lat": 12.9784, "lng": 77.6408 },
+  { "id": "S6", "name": "Hebbal Fire Station", "type": "fire", "lat": 13.0358, "lng": 77.5970 },
+  { "id": "S7", "name": "Basavanagudi Fire Station", "type": "fire", "lat": 12.9422, "lng": 77.5755 },
+  { "id": "S8", "name": "Shivajinagar Police Station", "type": "police", "lat": 12.9857, "lng": 77.6057 },
+  { "id": "S9", "name": "HSR Layout Police Station", "type": "police", "lat": 12.9116, "lng": 77.6474 }
+]

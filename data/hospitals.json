@@ -1,0 +1,9 @@
+[
+  { "id": "H1", "name": "City General Hospital",      "speciality": ["trauma", "general", "cardiac"], "free_beds": 12, "lat": 12.9600, "lng": 77.6000 },
+  { "id": "H2", "name": "Lakeside Medical Centre",    "speciality": ["burns", "general"],             "free_beds": 5,  "lat": 12.9300, "lng": 77.6200 },
+  { "id": "H3", "name": "Northside Heart Institute",  "speciality": ["cardiac"],                      "free_beds": 4,  "lat": 13.0200, "lng": 77.5900 },
+  { "id": "H4", "name": "Westend Trauma Centre",      "speciality": ["trauma", "burns"],              "free_beds": 8,  "lat": 12.9950, "lng": 77.5600 },
+  { "id": "H5", "name": "Eastgate Multispeciality",   "speciality": ["cardiac", "trauma", "general"], "free_beds": 6,  "lat": 12.9700, "lng": 77.6500 },
+  { "id": "H6", "name": "Southview Community Hospital","speciality": ["general"],                     "free_beds": 10, "lat": 12.9180, "lng": 77.5850 },
+  { "id": "H7", "name": "Greenpark Cardiac Care",     "speciality": ["cardiac"],                      "free_beds": 0,  "lat": 12.9450, "lng": 77.6350 }
+]
