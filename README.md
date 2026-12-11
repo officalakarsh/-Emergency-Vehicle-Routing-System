@@ -34,6 +34,9 @@ If OSRM is unreachable, the server falls back to estimated ETAs (straight line Ã
 | Method | Path | Purpose |
 | --- | --- | --- |
 | GET | `/api/state` | Stations, vehicles, hospitals |
+| GET | `/api/vehicles?status=&type=` | Vehicles, optional filters |
+| GET | `/api/hospitals` | Hospitals with free beds |
+| GET | `/api/dispatches?active=true` | Dispatches (optionally only active) |
 | POST | `/api/dispatch` | Body `{ lat, lng, type, severity, address? }`; returns the dispatch decision |
 | POST | `/api/dispatches/:id/complete` | Unit becomes available at the hospital |
 | GET | `/api/geocode?q=` | Address search (Nominatim, bounded to the city) |
