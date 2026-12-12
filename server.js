@@ -31,16 +31,13 @@ let history = [];
 try { history = JSON.parse(fs.readFileSync(HISTORY_FILE, 'utf8')); } catch {}
 function saveHistory() { fs.writeFile(HISTORY_FILE, JSON.stringify(history, null, 1), () => {}); }
 
-// authorised dispatchers: set DISPATCH_PIN to require sign-in for control-room actions
-const DISPATCH_PIN = process.env.DISPATCH_PIN || null;
+// Crew sign-in (driver app /driver: ambulance, fire, police). CREW_PIN (or the older name DISPATCH_PIN)
+// is the PIN crews type; unset = demo PIN 1080. Google/Apple/email/phone sign-ins are checked below.
+const CREW_PIN = process.env.CREW_PIN || process.env.DISPATCH_PIN || null;
 const DEMO_PIN = '1080';
-const sessions = new Map();   // token -> dispatcher name
-function requireDispatcher(req) {
-  if (!DISPATCH_PIN) return 'demo';
-  const name = sessions.get(req.headers['x-dispatcher-token']);
-  if (!name) throw httpError(401, 'Dispatcher sign-in required');
-  return name;
-}
+const sessions = new Map();   // token -> crew member name
+// The control room is open to everyone: no sign-in needed to dispatch
+function requireDispatcher() { return 'control room'; }
 
 // ---------- Firebase sign-in (Google / Apple / email / phone OTP) ----------
 // The browser signs in with Firebase Authentication and sends its ID token; we verify it here
@@ -49,8 +46,8 @@ function requireDispatcher(req) {
 const FIREBASE_PROJECT_ID = process.env.FIREBASE_PROJECT_ID || (() => {
   try { return (fs.readFileSync(path.join(PUBLIC_DIR, 'firebase-config.js'), 'utf8').match(/projectId\s*:\s*['"]([^'"]+)['"]/) || [])[1] || null; } catch { return null; }
 })();
-// Optional allow-list: comma-separated emails, phone numbers or "@domain" entries. Unset = any verified account.
-const DISPATCHER_ALLOW = (process.env.DISPATCHER_ALLOW || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+// Optional crew allow-list (CREW_ALLOW, or the older DISPATCHER_ALLOW): comma-separated emails, phone numbers or "@domain" entries. Unset = any verified account.
+const DISPATCHER_ALLOW = (process.env.CREW_ALLOW || process.env.DISPATCHER_ALLOW || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
 const CERTS_URL = 'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
 let certCache = { keys: null, until: 0 };
 async function firebaseCerts() {
@@ -84,12 +81,12 @@ function dispatcherFromClaims(c) {
   const provider = c.firebase?.sign_in_provider || '';
   const email = (c.email || '').toLowerCase();
   const phone = c.phone_number || '';
-  if (provider === 'anonymous') throw httpError(403, 'Guest accounts cannot dispatch');
+  if (provider === 'anonymous') throw httpError(403, 'Guest accounts cannot sign in as crew');
   if (provider === 'password' && !c.email_verified) throw Object.assign(httpError(403, 'Verify your email first. We sent you a link.'), { code: 'email-unverified' });
   if (DISPATCHER_ALLOW.length) {
     const okEmail = email && (c.email_verified || provider !== 'password') && DISPATCHER_ALLOW.some((a) => a === email || (a.startsWith('@') && email.endsWith(a)));
     const okPhone = phone && DISPATCHER_ALLOW.includes(phone.toLowerCase());
-    if (!okEmail && !okPhone) throw httpError(403, 'This account is not on the control-room list. Ask your supervisor to add it.');
+    if (!okEmail && !okPhone) throw httpError(403, 'This account is not on the crew list. Ask your control room to add it.');
   }
   return String(c.name || email || phone || 'Dispatcher').trim().slice(0, 40);
 }
@@ -562,7 +559,7 @@ function readBody(req) {
     req.on('end', () => { try { resolve(data ? JSON.parse(data) : {}); } catch { reject(httpError(400, 'Invalid JSON')); } });
   });
 }
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json; charset=utf-8' };
 function serveStatic(req, res) {
   let urlPath = decodeURIComponent(new URL(req.url, 'http://x').pathname);
   if (['/driver', '/track', '/classic', '/hospital', '/traffic', '/sos', '/history'].includes(urlPath)) urlPath += '.html';   // pretty URLs
@@ -618,7 +615,7 @@ const server = http.createServer(async (req, res) => {
       if (b.key && b.key === d.lite.trackingKey) {
         if (d.status !== 'en_route_scene') throw httpError(409, 'The unit has already arrived: please speak to the crew');
         by = 'caller';
-      } else by = `dispatcher ${requireDispatcher(req)}`;
+      } else by = requireDispatcher(req);
       cancelDispatch(d, by, b.reason ? String(b.reason).slice(0, 200) : null);
       return send(res, 200, { ok: true, id: d.id, status: d.status, by });
     }
@@ -636,21 +633,21 @@ const server = http.createServer(async (req, res) => {
         const fname = dispatcherFromClaims(await verifyFirebaseToken(b.idToken));
         const token = crypto.randomBytes(16).toString('hex');
         sessions.set(token, fname);
-        return send(res, 200, { token, name: fname, enforced: !!DISPATCH_PIN, via: 'firebase' });
+        return send(res, 200, { token, name: fname, enforced: !!CREW_PIN, via: 'firebase' });
       }
       const name = String(b.name || '').trim().slice(0, 40);
       if (!name) throw httpError(400, 'Enter your name');
-      if (String(b.pin || '') !== (DISPATCH_PIN || DEMO_PIN)) throw httpError(401, 'Wrong PIN');
+      if (String(b.pin || '') !== (CREW_PIN || DEMO_PIN)) throw httpError(401, 'Wrong PIN');
       const token = crypto.randomBytes(16).toString('hex');
       sessions.set(token, name);
-      return send(res, 200, { token, name, enforced: !!DISPATCH_PIN });
+      return send(res, 200, { token, name, enforced: !!CREW_PIN });
     }
     if (req.method === 'POST' && p === '/api/logout') {
       sessions.delete(req.headers['x-dispatcher-token']);
       return send(res, 200, { ok: true });
     }
     if (req.method === 'GET' && p === '/api/login') {
-      return send(res, 200, { name: sessions.get(req.headers['x-dispatcher-token']) || null, enforced: !!DISPATCH_PIN, demoPin: DISPATCH_PIN ? null : DEMO_PIN });
+      return send(res, 200, { name: sessions.get(req.headers['x-dispatcher-token']) || null, enforced: !!CREW_PIN, demoPin: CREW_PIN ? null : DEMO_PIN });
     }
 
     // ----- suggestions: best units + suitable hospitals for a location -----

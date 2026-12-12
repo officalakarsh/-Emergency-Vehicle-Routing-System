@@ -3,7 +3,7 @@
 // Falls back to raster tiles if vector tiles fail, and to /classic (Leaflet)
 // if the browser has no WebGL, so there is always a map.
 import { initRealtime } from './rt.js';
-import { initOps, authHeaders } from './ops-studio.js';
+import { initOps } from './ops-studio.js';
 import { t, applyI18n, onLangChange, mountLangMenu } from './i18n.js';
 import { getCurrentLocation, gpsHelp, helpCardHtml, permissionState, placeName, accuracyInfo, agoWords, distanceWords, distanceKm, CITY } from './geo.js';
 
@@ -254,8 +254,7 @@ async function main() {
 
   // ---------------- data sync ----------------
   async function api(path, opts = {}) {
-    const res = await fetch(path, { ...opts, headers: { 'Content-Type': 'application/json', ...authHeaders(), ...(opts.headers || {}) } });
-    if (res.status === 401) ops.checkLogin();
+    const res = await fetch(path, { ...opts, headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) } });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(body.error || `Request failed (${res.status})`);
     return body;

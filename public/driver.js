@@ -1,5 +1,6 @@
 // EVRS Driver Navigation App (Rapido-style live GPS + MapLibre Heading-up/North-up)
 import { initRealtime } from './rt.js';
+import { mountCrewSignIn } from './signin.js';
 import { ICON, TYPE_LABEL, fmtMin, escapeHtml } from './map-base.js';
 import {
   createNavMap,
@@ -38,6 +39,13 @@ const S = {
 };
 
 let rt = await initRealtime({ role: 'driver' });
+
+// ---------- Crew sign-in (drivers, police, fire crews) ----------
+// Nothing below runs until the crew member has signed in. Signing out takes the unit offline.
+const crew = mountCrewSignIn({
+  chip: $('#crewChip'),
+  onSignedOut: () => { try { if (S.vid) rt.releaseVehicle?.(S.vid); } catch {} setTimeout(() => location.reload(), 300); },
+});
 
 // ---------- Map & Markers ----------
 const nav = createNavMap('map', { center: [75.795, 26.893], zoom: 13 });
@@ -130,6 +138,7 @@ function setGpsPill(text, cls) {
 }
 
 // ---------- Data ----------
+S.crewName = await crew.ready;
 S.vehicles = await fetch('/api/vehicles').then((r) => r.json());
 const myVehicle = () => S.vehicles.find((v) => v.id === S.vid);
 

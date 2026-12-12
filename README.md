@@ -33,9 +33,9 @@ dispatches/{id}      { status, eta_s, route_scene, route_hospital, driver, incid
 
 Phones only share GPS on **https** pages, so open the driver app through a public https link (e.g. a Cloudflare tunnel: `cloudflared tunnel --url http://localhost:3000`, then start the server with `PUBLIC_URL=<that link>` so tracking links use it).
 
-## Dispatcher sign-in
+## Crew sign-in (driver app)
 
-The control room (`/`) asks dispatchers to sign in before they can send units. Five ways:
+The control-room pages are open: anyone with the link can use them. Sign-in is only for **crews** (ambulance drivers, police, fire crews) on the driver app `/driver`, before they can take a unit, get jobs and share GPS. Five ways:
 
 | Method | Notes |
 | --- | --- |
@@ -43,9 +43,9 @@ The control room (`/`) asks dispatchers to sign in before they can send units. F
 | **Apple** | Same flow. Needs an Apple Developer account to set up. |
 | **Email + password** | Create account (sends a verification email), sign in, **forgot password** (sends a reset link), resend verification. Unverified emails cannot dispatch. |
 | **Phone + SMS OTP** | 10-digit Indian numbers get +91 automatically. 6-digit code, auto-submit, resend after 30 s, change number. |
-| **PIN** | The original name + PIN. Set `DISPATCH_PIN`; without it the demo PIN `1080` works. |
+| **PIN** | Name + crew PIN. Set `CREW_PIN` (the older `DISPATCH_PIN` also works); without it the demo PIN `1080` works. |
 
-The first four use **Firebase Authentication**: the browser signs in with Firebase, then the server checks the Firebase ID token itself (Google's signing keys, audience, issuer, expiry) before it opens a dispatcher session. No extra packages.
+The first four use **Firebase Authentication**: the browser signs in with Firebase, then the server checks the Firebase ID token itself (Google's signing keys, audience, issuer, expiry) before it opens a crew session. Tapping the name in the driver app signs out and takes the unit offline. No extra packages.
 
 Setup in the [Firebase console](https://console.firebase.google.com/) → your project → **Authentication**:
 
@@ -57,8 +57,8 @@ Environment variables:
 
 | Variable | What it does |
 | --- | --- |
-| `DISPATCH_PIN` | PIN for the PIN tab. Unset = demo PIN `1080` and nothing is enforced. |
-| `DISPATCHER_ALLOW` | Optional. Who may dispatch with Google/Apple/email/phone: comma-separated emails, `@domain` entries or `+91…` numbers, e.g. `@jaipurhealth.in,+919876543210`. Unset = any verified account. |
+| `CREW_PIN` | Crew PIN for the PIN tab (`DISPATCH_PIN` is read too, for older setups). Unset = demo PIN `1080`, shown on the sign-in card. |
+| `CREW_ALLOW` | Optional (`DISPATCHER_ALLOW` is read too). Which crew accounts may sign in with Google/Apple/email/phone: comma-separated emails, `@domain` entries or `+91…` numbers, e.g. `@jaipurhealth.in,+919876543210`. Unset = any verified account. |
 | `FIREBASE_PROJECT_ID` | Optional. Defaults to the `projectId` in `public/firebase-config.js`. |
 
 ## How it works
@@ -110,3 +110,15 @@ Incident types: `cardiac`, `trauma`, `accident`, `medical`, `burns` (ambulance +
 ## Future work
 
 PostgreSQL + PostGIS, live GPS from driver phones over WebSockets, live traffic (TomTom / HERE), re-routing when a unit leaves its route, hospital and driver apps, SMS alerts, traffic-signal pre-emption.
+
+## Install as an app (PWA)
+
+Every page can be installed from the browser ("Install app" in the ⋮ menu, the install banner on phones, or **Share → Add to Home Screen** on iPhone). Three separate apps:
+
+| App | Opens | Icon |
+| --- | --- | --- |
+| EVRS Control | `/` (shortcuts: Classic, Hospital, Traffic, History) | lime cross |
+| EVRS Driver | `/driver` | red cross |
+| Jaipur SOS | `/sos` | red SOS |
+
+The service worker (`public/sw.js`) keeps pages, app files and the map tiles you have already viewed, so the apps open on a weak or lost connection. Live data (`/api/*`) is never cached. With no connection and no saved copy you get an offline page with 112 / 108 call buttons. Installing needs https (or localhost). Icons are in `public/icons/`.

@@ -1,0 +1,39 @@
+{
+  "scope": "/",
+  "display": "standalone",
+  "lang": "en",
+  "dir": "ltr",
+  "background_color": "#070a10",
+  "categories": [
+    "medical",
+    "navigation",
+    "utilities"
+  ],
+  "id": "/driver",
+  "name": "EVRS Driver · Live navigation",
+  "short_name": "EVRS Driver",
+  "description": "For ambulance, fire and police crews: receive jobs, navigate and share live GPS with the control room.",
+  "start_url": "/driver?source=pwa",
+  "theme_color": "#070a10",
+  "orientation": "portrait",
+  "icons": [
+    {
+      "src": "/icons/driver-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/driver-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/driver-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

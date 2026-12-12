@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#07090b" />
+  <title>Offline · EVRS Jaipur</title>
+  <link rel="icon" href="/icons/favicon.svg" type="image/svg+xml" />
+  <style>
+    :root { color-scheme: dark; --signal: #d4ff3a; --accent: #ff4655; }
+    * { box-sizing: border-box; margin: 0; }
+    body { min-height: 100dvh; display: grid; place-items: center; padding: 24px; background: #07090b; color: #e9edf2; font: 15px/1.5 system-ui, "Segoe UI", sans-serif; }
+    main { width: min(420px, 100%); border: 1px solid rgba(196, 220, 255, .15); border-radius: 3px; background: #0d1014; padding: 30px 24px 24px; position: relative; overflow: hidden; }
+    main::before { content: ''; position: absolute; inset: 0 0 auto; height: 5px; background: repeating-linear-gradient(-45deg, var(--signal) 0 10px, transparent 10px 20px); }
+    h1 { font: 800 26px/1.1 system-ui, sans-serif; letter-spacing: .02em; text-transform: uppercase; margin: 6px 0 8px; }
+    p { color: #9aa4b2; margin-bottom: 18px; }
+    .call { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 18px; }
+    .call a { display: grid; place-items: center; gap: 2px; padding: 16px 8px; border-radius: 3px; text-decoration: none; font: 800 30px/1 system-ui, sans-serif; color: #fff; background: var(--accent); }
+    .call a small { font: 600 11px system-ui, sans-serif; letter-spacing: .08em; text-transform: uppercase; opacity: .9; }
+    .call a + a { background: #1b2028; border: 1px solid rgba(196, 220, 255, .2); }
+    button { width: 100%; padding: 14px; border: 0; border-radius: 3px; background: var(--signal); color: #0b0e12; font: 800 15px system-ui, sans-serif; letter-spacing: .12em; text-transform: uppercase; cursor: pointer; }
+    .tag { font: 600 11px ui-monospace, monospace; letter-spacing: .14em; text-transform: uppercase; color: var(--signal); }
+  </style>
+</head>
+<body>
+  <main>
+    <span class="tag">● No connection</span>
+    <h1>You're offline</h1>
+    <p>EVRS needs the internet to send and track units. If someone needs help right now, call directly:</p>
+    <div class="call">
+      <a href="tel:112">112<small>All emergencies</small></a>
+      <a href="tel:108">108<small>Ambulance</small></a>
+    </div>
+    <button type="button" onclick="location.reload()">Try again</button>
+  </main>
+  <script>addEventListener('online', () => location.reload());</script>
+</body>
+</html>

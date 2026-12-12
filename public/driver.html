@@ -5,9 +5,17 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
   <meta name="theme-color" content="#070a10" />
   <title>EVRS Driver · Live Navigation</title>
+  <link rel="manifest" href="/driver.webmanifest" />
+  <link rel="icon" href="/icons/favicon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="/icons/driver-apple-180.png" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="EVRS Driver" />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="vendor/maplibre/maplibre-gl.css" />
   <link rel="stylesheet" href="mobile.css" />
+  <link rel="stylesheet" href="signin.css" />
 </head>
 <body>
   <div class="screen">
@@ -21,6 +29,7 @@
           <b>EVRS Driver</b>
           <small id="unitLabel">Select unit to start</small>
         </div>
+        <button id="crewChip" class="crew-chip" type="button" title="Signed in · tap to sign out"></button>
         <div class="pills">
           <span id="connPill" class="pill"><i></i>SYNC</span>
           <span id="gpsPill" class="pill"><i></i>GPS OFF</span>
@@ -60,5 +69,6 @@
 
   <script src="vendor/maplibre/maplibre-gl.js"></script>
   <script type="module" src="driver.js"></script>
+  <script type="module" src="pwa.js" data-banner></script>
 </body>
 </html>
