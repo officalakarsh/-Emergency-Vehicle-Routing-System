@@ -41,6 +41,58 @@ function requireDispatcher(req) {
   if (!name) throw httpError(401, 'Dispatcher sign-in required');
   return name;
 }
+
+// ---------- Firebase sign-in (Google / Apple / email / phone OTP) ----------
+// The browser signs in with Firebase Authentication and sends its ID token; we verify it here
+// (RS256 signature against Google's published certs, plus audience, issuer and expiry) and then
+// hand out the same dispatcher session as the PIN flow. No extra packages needed.
+const FIREBASE_PROJECT_ID = process.env.FIREBASE_PROJECT_ID || (() => {
+  try { return (fs.readFileSync(path.join(PUBLIC_DIR, 'firebase-config.js'), 'utf8').match(/projectId\s*:\s*['"]([^'"]+)['"]/) || [])[1] || null; } catch { return null; }
+})();
+// Optional allow-list: comma-separated emails, phone numbers or "@domain" entries. Unset = any verified account.
+const DISPATCHER_ALLOW = (process.env.DISPATCHER_ALLOW || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+const CERTS_URL = 'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
+let certCache = { keys: null, until: 0 };
+async function firebaseCerts() {
+  if (certCache.keys && Date.now() < certCache.until) return certCache.keys;
+  const r = await fetch(CERTS_URL);
+  if (!r.ok) throw httpError(503, 'Could not reach Google to check the sign-in. Try again.');
+  const age = Number((r.headers.get('cache-control') || '').match(/max-age=(\d+)/)?.[1] || 3600);
+  certCache = { keys: await r.json(), until: Date.now() + age * 1000 };
+  return certCache.keys;
+}
+const b64json = (s) => JSON.parse(Buffer.from(s, 'base64url').toString('utf8'));
+async function verifyFirebaseToken(idToken) {
+  if (!FIREBASE_PROJECT_ID) throw httpError(501, 'Firebase sign-in is not set up on this server');
+  const parts = String(idToken || '').split('.');
+  if (parts.length !== 3) throw httpError(401, 'Invalid sign-in token');
+  let header, claims;
+  try { header = b64json(parts[0]); claims = b64json(parts[1]); } catch { throw httpError(401, 'Invalid sign-in token'); }
+  if (header.alg !== 'RS256') throw httpError(401, 'Invalid sign-in token');
+  let certs = await firebaseCerts();
+  if (!certs[header.kid]) { certCache.until = 0; certs = await firebaseCerts(); }   // keys rotated
+  const pem = certs[header.kid];
+  if (!pem) throw httpError(401, 'Invalid sign-in token');
+  const ok = crypto.verify('RSA-SHA256', Buffer.from(`${parts[0]}.${parts[1]}`), new crypto.X509Certificate(pem).publicKey, Buffer.from(parts[2], 'base64url'));
+  const now = Math.floor(Date.now() / 1000);
+  if (!ok) throw httpError(401, 'Invalid sign-in token');
+  if (claims.aud !== FIREBASE_PROJECT_ID || claims.iss !== `https://securetoken.google.com/${FIREBASE_PROJECT_ID}`
+    || !(claims.exp > now) || !(claims.iat <= now + 300) || !claims.sub) throw httpError(401, 'Sign-in expired. Please sign in again.');
+  return claims;
+}
+function dispatcherFromClaims(c) {
+  const provider = c.firebase?.sign_in_provider || '';
+  const email = (c.email || '').toLowerCase();
+  const phone = c.phone_number || '';
+  if (provider === 'anonymous') throw httpError(403, 'Guest accounts cannot dispatch');
+  if (provider === 'password' && !c.email_verified) throw Object.assign(httpError(403, 'Verify your email first. We sent you a link.'), { code: 'email-unverified' });
+  if (DISPATCHER_ALLOW.length) {
+    const okEmail = email && (c.email_verified || provider !== 'password') && DISPATCHER_ALLOW.some((a) => a === email || (a.startsWith('@') && email.endsWith(a)));
+    const okPhone = phone && DISPATCHER_ALLOW.includes(phone.toLowerCase());
+    if (!okEmail && !okPhone) throw httpError(403, 'This account is not on the control-room list. Ask your supervisor to add it.');
+  }
+  return String(c.name || email || phone || 'Dispatcher').trim().slice(0, 40);
+}
 function resetDb() {
   db = {
     stations: load('stations.json'),
@@ -580,12 +632,22 @@ const server = http.createServer(async (req, res) => {
     // ----- dispatcher sign-in -----
     if (req.method === 'POST' && p === '/api/login') {
       const b = await readBody(req);
+      if (b.idToken) {
+        const fname = dispatcherFromClaims(await verifyFirebaseToken(b.idToken));
+        const token = crypto.randomBytes(16).toString('hex');
+        sessions.set(token, fname);
+        return send(res, 200, { token, name: fname, enforced: !!DISPATCH_PIN, via: 'firebase' });
+      }
       const name = String(b.name || '').trim().slice(0, 40);
       if (!name) throw httpError(400, 'Enter your name');
       if (String(b.pin || '') !== (DISPATCH_PIN || DEMO_PIN)) throw httpError(401, 'Wrong PIN');
       const token = crypto.randomBytes(16).toString('hex');
       sessions.set(token, name);
       return send(res, 200, { token, name, enforced: !!DISPATCH_PIN });
+    }
+    if (req.method === 'POST' && p === '/api/logout') {
+      sessions.delete(req.headers['x-dispatcher-token']);
+      return send(res, 200, { ok: true });
     }
     if (req.method === 'GET' && p === '/api/login') {
       return send(res, 200, { name: sessions.get(req.headers['x-dispatcher-token']) || null, enforced: !!DISPATCH_PIN, demoPin: DISPATCH_PIN ? null : DEMO_PIN });
@@ -748,7 +810,7 @@ const server = http.createServer(async (req, res) => {
     return serveStatic(req, res);
   } catch (e) {
     if (!e.status) console.error(e);
-    return send(res, e.status || 500, { error: e.message || 'Server error' });
+    return send(res, e.status || 500, { error: e.message || 'Server error', code: e.status ? e.code : undefined });
   }
 });
 

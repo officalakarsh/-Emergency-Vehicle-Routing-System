@@ -1449,6 +1449,8 @@ export function setLang(code) {
   listeners.forEach((f) => { try { f(code); } catch (e) { console.error(e); } });
 }
 export const onLangChange = (f) => listeners.add(f);
+// extra strings registered by a feature module (missing languages fall back to English)
+export function addStrings(code, obj) { if (DICT[code]) Object.assign(DICT[code], obj); }
 
 // the ⋮ menu in the corner: language list
 export function mountLangMenu(btn, menu) {

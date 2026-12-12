@@ -425,3 +425,41 @@ html:not([lang="en"]) .dispatch { font-size: 16px; }
 html:not([lang="en"]) .stats span { font-size: 10.5px; }
 /* Urdu reads right-to-left: keep the layout, let each text run take its own direction */
 html[lang="ur"] :is([data-i18n], .pin-info, .pin-info *, .eta-sub, .phase, .meta, .meta *, .insight, .caller-row, .sev-label b, .modal-card p, .modal-card h2, .modal-card h3, .gate-card p, .area-sel, .who) { unicode-bidi: plaintext; }
+
+/* sign-in gate: Google / Apple / email / phone OTP / PIN */
+.gate { overflow-y: auto; padding: 20px 0; }
+.gate-card { width: min(400px, 92vw); gap: 12px; }
+.gate-card [hidden] { display: none !important; }
+.gate.busy .gate-card { cursor: progress; }
+.gate.busy .gate-card button { pointer-events: none; }
+.gate-card [aria-busy="true"] .primary:not([hidden]), .sso-btn[aria-busy="true"] { opacity: .6; background-image: repeating-linear-gradient(-45deg, transparent 0 8px, rgba(0,0,0,.12) 8px 16px); background-size: 200% 100%; animation: gate-stripes 1s linear infinite; }
+@keyframes gate-stripes { to { background-position: -45px 0; } }
+.sso { display: grid; gap: 8px; }
+.sso-btn { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 11px 12px; border: 1px solid var(--line-2); border-radius: var(--r); background: var(--surface-2); color: var(--text); font: 600 14px var(--sans); }
+.sso-btn:hover { border-color: var(--text); }
+.sso-btn svg { width: 18px; height: 18px; flex: none; }
+.or { display: flex; align-items: center; gap: 10px; color: var(--muted); font: 500 10px var(--mono); letter-spacing: .12em; text-transform: uppercase; }
+.or::before, .or::after { content: ''; flex: 1; height: 1px; background: var(--line-2); }
+.gate-tabs { display: grid; grid-template-columns: repeat(3, 1fr); border: 1px solid var(--line-2); border-radius: var(--r); padding: 3px; gap: 3px; }
+.gate-tabs button { padding: 8px 4px; border-radius: 2px; color: var(--muted); font: 600 12px var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+.gate-tabs button[aria-selected="true"] { background: var(--surface-2); color: var(--text); box-shadow: inset 0 -2px 0 var(--signal-ink); }
+.pane { display: grid; gap: 12px; }
+.pane-h { font: 700 15px var(--sans); }
+.gate-card .small { font-size: 12px; line-height: 1.45; }
+.gate-card .link { color: var(--signal-ink); font: 600 12.5px var(--sans); padding: 0; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: color-mix(in srgb, var(--signal-ink) 40%, transparent); }
+.gate-card .link:hover { text-decoration-color: currentColor; }
+.gate-card .link:disabled { color: var(--muted); text-decoration: none; cursor: default; }
+.gate-card .link.right { justify-self: end; margin-top: -4px; }
+.gate-card .switch { text-align: center; font-size: 12.5px; color: var(--muted); }
+.gate-card .pw, .gate-card .tel { position: relative; display: flex; }
+.gate-card .pw input, .gate-card .tel input { flex: 1; min-width: 0; }
+.gate-card .pw input { padding-right: 40px; }
+.peek { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 32px; height: 32px; color: var(--muted); font-size: 14px; }
+.peek.on { color: var(--signal-ink); }
+.gate-card .tel b { display: grid; place-items: center; padding: 0 10px; border: 1px solid var(--line-2); border-right: 0; border-radius: var(--r) 0 0 var(--r); background: var(--surface); font: 600 14px var(--mono); color: var(--muted); letter-spacing: 0; }
+.gate-card .tel input { border-radius: 0 var(--r) var(--r) 0; }
+.gate-card input.otp { font: 600 24px var(--mono); letter-spacing: .5em; text-align: center; padding-left: calc(12px + .25em); }
+.gate-ok { color: var(--signal-ink); font-size: 12.5px; line-height: 1.45; }
+.gate-ok:empty, .gate-err:empty { display: none; }
+.gate-card > .link[data-reverify] { justify-self: start; }
+.recaptcha:empty { display: none; }

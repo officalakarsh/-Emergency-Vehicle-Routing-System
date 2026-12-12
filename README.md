@@ -33,6 +33,34 @@ dispatches/{id}      { status, eta_s, route_scene, route_hospital, driver, incid
 
 Phones only share GPS on **https** pages, so open the driver app through a public https link (e.g. a Cloudflare tunnel: `cloudflared tunnel --url http://localhost:3000`, then start the server with `PUBLIC_URL=<that link>` so tracking links use it).
 
+## Dispatcher sign-in
+
+The control room (`/`) asks dispatchers to sign in before they can send units. Five ways:
+
+| Method | Notes |
+| --- | --- |
+| **Google** | One tap. Falls back to a full-page redirect where popups are blocked (phones). |
+| **Apple** | Same flow. Needs an Apple Developer account to set up. |
+| **Email + password** | Create account (sends a verification email), sign in, **forgot password** (sends a reset link), resend verification. Unverified emails cannot dispatch. |
+| **Phone + SMS OTP** | 10-digit Indian numbers get +91 automatically. 6-digit code, auto-submit, resend after 30 s, change number. |
+| **PIN** | The original name + PIN. Set `DISPATCH_PIN`; without it the demo PIN `1080` works. |
+
+The first four use **Firebase Authentication**: the browser signs in with Firebase, then the server checks the Firebase ID token itself (Google's signing keys, audience, issuer, expiry) before it opens a dispatcher session. No extra packages.
+
+Setup in the [Firebase console](https://console.firebase.google.com/) → your project → **Authentication**:
+
+1. **Get started**, then on **Sign-in method** enable *Google*, *Email/Password*, *Phone* and *Apple* (Apple needs a Services ID and key from developer.apple.com).
+2. **Settings → Authorized domains**: add your live domain, e.g. `evrs-jaipur.onrender.com`.
+3. Phone SMS needs the Blaze (pay-as-you-go) plan for real numbers; on the free plan add *test phone numbers* with fixed codes.
+
+Environment variables:
+
+| Variable | What it does |
+| --- | --- |
+| `DISPATCH_PIN` | PIN for the PIN tab. Unset = demo PIN `1080` and nothing is enforced. |
+| `DISPATCHER_ALLOW` | Optional. Who may dispatch with Google/Apple/email/phone: comma-separated emails, `@domain` entries or `+91…` numbers, e.g. `@jaipurhealth.in,+919876543210`. Unset = any verified account. |
+| `FIREBASE_PROJECT_ID` | Optional. Defaults to the `projectId` in `public/firebase-config.js`. |
+
 ## How it works
 
 ```
