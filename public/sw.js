@@ -5,7 +5,7 @@
 //   pages + app files       network first (always the latest version), saved copy only when offline
 //   map tiles, fonts, SDK   saved copy first, refreshed in the background (the Jaipur map works offline once seen)
 //   no network, no copy     /offline.html with 112 / 108 call buttons
-const VERSION = 'evrs-v1';
+const VERSION = 'evrs-v3';
 const SHELL = `${VERSION}-shell`;
 const RUNTIME = `${VERSION}-runtime`;
 const TILES = `${VERSION}-tiles`;
@@ -13,10 +13,10 @@ const MAX_TILES = 1500;
 const NETWORK_TIMEOUT = 4000;
 
 const PRECACHE = [
-  '/', '/classic', '/driver', '/track', '/sos', '/hospital', '/traffic', '/history', '/offline.html',
-  '/studio.css', '/styles.css', '/mobile.css', '/ops-hospital.css', '/ops-traffic.css',
+  '/', '/classic', '/driver', '/track', '/sos', '/blood', '/hospital', '/traffic', '/history', '/offline.html',
+  '/studio.css', '/clean.css', '/services.css', '/styles.css', '/mobile.css', '/ops-hospital.css', '/ops-traffic.css',
   '/studio.js', '/ops-studio.js', '/app.js', '/driver.js', '/track.js', '/sos.js', '/hospital.js', '/traffic.js', '/history.js',
-  '/i18n.js', '/auth.js', '/signin.js', '/signin.css', '/rt.js', '/geo.js', '/map-base.js', '/nav-map.js', '/firebase-config.js', '/pwa.js',
+  '/blood-app.js', '/ops-blood.js', '/contacts.js', '/live.js', '/menu.js', '/reviews-ui.js', '/track-extra.js', '/i18n.js', '/auth.js', '/signin.js', '/signin.css', '/rt.js', '/geo.js', '/map-base.js', '/nav-map.js', '/firebase-config.js', '/pwa.js',
   '/vendor/maplibre/maplibre-gl.js', '/vendor/maplibre/maplibre-gl.css', '/vendor/leaflet/leaflet.js', '/vendor/leaflet/leaflet.css',
   '/app.webmanifest', '/driver.webmanifest', '/sos.webmanifest',
   '/icons/control-192.png', '/icons/driver-192.png', '/icons/sos-192.png', '/icons/favicon.svg',

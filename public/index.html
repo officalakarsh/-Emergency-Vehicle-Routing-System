@@ -18,6 +18,9 @@
   <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="vendor/maplibre/maplibre-gl.css" />
   <link rel="stylesheet" href="studio.css" />
+  <link rel="stylesheet" href="services.css" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" />
+  <link rel="stylesheet" href="clean.css" />
 </head>
 <body>
   <div class="shell">
@@ -103,6 +106,8 @@
 
       <div class="hint glass" id="hint" data-i18n="hint">Click the map to place an incident · drag the pin to adjust</div>
 
+      <button type="button" class="menu-btn glass nav-fab" data-menu-btn aria-label="Open menu" title="Menu"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+
       <!-- ⋮ menu in the very corner: language -->
       <div class="more">
         <button id="moreBtn" class="more-btn glass" type="button" aria-haspopup="menu" aria-expanded="false" title="More options" data-i18n-title="menu.more">
@@ -148,5 +153,6 @@
   <script src="vendor/maplibre/maplibre-gl.js"></script>
   <script type="module" src="studio.js"></script>
   <script type="module" src="pwa.js"></script>
+  <script type="module" src="menu.js"></script>
 </body>
 </html>

@@ -1,6 +1,8 @@
 // EVRS citizen app (/sos): report an emergency from a phone in three calm steps.
 // 1) where (GPS or address, pin can be dragged)  2) what happened  3) send -> live tracking page.
 import { getCurrentLocation, helpCardHtml, placeName, accuracyInfo, distanceKm, CITY } from './geo.js';
+import { mountContactEditor, shareListHtml } from './contacts.js';
+import { mountReviews } from './reviews-ui.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -203,7 +205,7 @@ $('#sendBtn').onclick = async () => {
   try {
     const r = await fetch('/api/sos', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(30000),
-      body: JSON.stringify({ lat: state.loc.lat, lng: state.loc.lng, type: state.type, severity: SEVERITY[state.type] || 4, address: state.place || undefined, ...(name ? { name } : {}) }),
+      body: JSON.stringify({ lat: state.loc.lat, lng: state.loc.lng, type: state.type, severity: SEVERITY[state.type] || 4, address: state.place || undefined, ...(name ? { name } : {}), contacts: family.get() }),
     });
     const j = await r.json().catch(() => ({}));
     if (!r.ok || !j.id) {
@@ -223,6 +225,7 @@ $('#sendBtn').onclick = async () => {
 };
 
 function showResult(j) {
+  const needsTap = (j.family_share || []).some((c) => c.status === 'share' || c.status === 'failed');
   const mins = Math.max(1, Math.round((+j.eta_s || 0) / 60));
   const trackUrl = `/track?id=${encodeURIComponent(j.id)}&key=${encodeURIComponent(j.trackingKey || '')}`;
   try { sessionStorage.setItem('evrs-last-sos', JSON.stringify({ id: j.id, url: trackUrl, at: Date.now() })); } catch { /* private mode */ }
@@ -235,13 +238,15 @@ function showResult(j) {
       <div class="eta-big">${esc(j.callsign || 'Unit assigned')}</div>
       <p>About <b>${mins} min</b> away${j.hospital ? ` · hospital alerted: <b>${esc(j.hospital)}</b>` : ''}</p>
       <p>Stay where you are if it is safe. Keep your phone with you.</p>
+      ${j.family_share?.length ? `<div class="fam-sent" style="width:100%;text-align:left"><p style="margin:6px 0 8px"><b>${j.sms ? 'Your family is being texted the live link' : 'Send your family the live link'}</b></p>${shareListHtml(j.family_share, { sms: j.sms })}</div>` : ''}
       <a class="big-btn primary" href="${esc(trackUrl)}">Track your help live</a>
-      <p class="fine" id="redir">Opening live tracking in <span id="cd">5</span> s…</p>
+      ${needsTap ? '' : '<p class="fine" id="redir">Opening live tracking in <span id="cd">5</span> s…</p>'}
       <button type="button" id="cancelSos" class="big-btn" style="margin-top:10px">Cancel request (sent by mistake)</button>
     </div>`;
   window.scrollTo({ top: 0, behavior: 'smooth' });
   let n = 5;
-  const t = setInterval(() => {
+  // when family links still need a tap, stay on this screen instead of jumping to tracking
+  const t = needsTap ? null : setInterval(() => {
     n -= 1;
     const cd = $('#cd'); if (cd) cd.textContent = String(n);
     if (n <= 0) { clearInterval(t); location.href = trackUrl; }
@@ -258,5 +263,12 @@ function showResult(j) {
     } catch (e) { alert(e.message); ev.target.disabled = false; ev.target.textContent = 'Cancel request (sent by mistake)'; }
   };
 }
+
+
+// ---------------- family contacts + reviews ----------------
+const famCount = (list) => { $('#famCount').textContent = list.length ? `${list.length} saved` : 'add numbers'; };
+const family = mountContactEditor($('#famEditor'), { key: 'evrs.family', placeholderName: 'Name (e.g. Papa)', onChange: famCount });
+famCount(family.get());
+mountReviews($('#reviews'), { heading: 'What people say' });
 
 update();

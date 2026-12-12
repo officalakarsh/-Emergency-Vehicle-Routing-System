@@ -408,3 +408,47 @@ html[lang="ur"] :is([data-i18n], .pin-info, .pin-info *, .eta-sub, .phase, .meta
 .more-install { display: flex; align-items: center; gap: 10px; width: 100%; margin-top: 4px; padding: 10px; border-top: 1px solid var(--line); border-radius: 0; color: var(--signal-ink); font: 600 13px var(--sans); text-align: left; }
 .more-install:hover { background: var(--surface-2); }
 .more-install[hidden] { display: none; }
+
+/* ---------- blood service on the control-room map ---------- */
+:root { --blood: #ff3d7f; }
+.blood-mk { width: 22px; height: 22px; border-radius: 50% 50% 50% 3px; transform: rotate(-45deg); background: var(--blood); border: 2px solid #fff; box-shadow: 0 6px 14px -4px rgba(0, 0, 0, .7); cursor: pointer; }
+.blood-mk::after { content: ''; position: absolute; inset: 5px; border-radius: 50%; background: rgba(255, 255, 255, .55); }
+.blood-req-mk { min-width: 34px; height: 24px; padding: 0 6px; border-radius: 12px; background: var(--blood); color: #fff; font: 700 12px var(--mono); display: grid; place-items: center; border: 2px solid #fff; box-shadow: 0 0 0 0 var(--blood); animation: blood-ping 1.8s ease-out infinite; cursor: pointer; }
+@keyframes blood-ping { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--blood) 60%, transparent); } 100% { box-shadow: 0 0 0 18px transparent; } }
+.legend i.drop { width: 9px; height: 9px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); }
+.bb-pop { display: flex; flex-direction: column; gap: 5px; font-size: 13px; color: #111; }
+.bb-pop small { color: #555; }
+.bb-stock { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; }
+.bb-stock span { display: flex; flex-direction: column; align-items: center; font: 500 10px var(--mono); background: #f2f2f2; border-radius: 4px; padding: 3px 0; }
+.bb-stock span b { font-size: 12px; }
+.bb-stock span.z b { color: #d0021b; }
+.demo-h { margin-top: 6px; border-top: 1px solid var(--line); padding-top: 10px; }
+.demo-box { padding: 0 8px 8px; font-size: 12px; color: var(--muted); }
+.demo-box p { margin: 0 0 8px; line-height: 1.45; }
+.demo-box .ct-add { grid-template-columns: 1fr; }
+.demo-box .ct-list li { padding: 7px 8px; }
+.share-pop { position: absolute; right: 12px; bottom: 56px; z-index: 30; width: min(360px, calc(100% - 24px)); padding: 12px; border: 1px solid var(--line-2); border-top: 2px solid var(--signal); border-radius: var(--r); background: var(--surface-3); box-shadow: var(--shadow); animation: rise .3s cubic-bezier(.2, .8, .2, 1); }
+.sp-h { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; font-size: 13px; }
+.sp-h button { width: 32px; height: 32px; color: var(--muted); }
+
+/* phones: the console's grid column must not grow wider than the screen */
+@media (max-width: 900px) {
+  .shell { grid-template-columns: minmax(0, 1fr); }
+  .console { min-width: 0; }
+  .stats b { font-size: 28px; }
+  .stats div + div { padding-left: 10px; }
+  .types button { font-size: 12px; letter-spacing: .04em; gap: 5px; }
+}
+
+/* ---------- live updates: badge, number flash, hospital ping ---------- */
+.top .live { padding: 5px 9px; border: 1px solid color-mix(in srgb, var(--ok) 45%, transparent); background: color-mix(in srgb, var(--ok) 12%, transparent); color: var(--ok); font-weight: 600; border-radius: 999px; }
+.top .live i { border-radius: 50%; width: 8px; height: 8px; background: var(--ok); animation: livepulse 1.6s ease-out infinite; }
+.top .live.off { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 50%, transparent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.top .live.off i { background: var(--accent); animation: blink 1s steps(2, jump-none) infinite; }
+@keyframes livepulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok) 70%, transparent); } 100% { box-shadow: 0 0 0 8px transparent; } }
+.stats b.bump { animation: kpibump .9s ease-out; }
+@keyframes kpibump { 0% { color: var(--signal-ink); transform: scale(1.18); } 100% { color: inherit; transform: none; } }
+.stats b { display: inline-block; transform-origin: left center; }
+.hosp-mk.ping { animation: hosping 1.2s ease-out; }
+@keyframes hosping { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--hosp) 80%, transparent); } 100% { box-shadow: 0 0 0 14px transparent; } }
+@media (prefers-reduced-motion: reduce) { .stats b.bump, .hosp-mk.ping, .top .live i { animation: none; } }

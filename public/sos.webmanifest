@@ -12,7 +12,7 @@
   "id": "/sos",
   "name": "Jaipur SOS · Report an emergency",
   "short_name": "Jaipur SOS",
-  "description": "Report an emergency in Jaipur with your location in one tap.",
+  "description": "Report an emergency in Jaipur with your location in one tap, tell your family, and find blood (blood banks + walking blood bank).",
   "start_url": "/sos?source=pwa",
   "theme_color": "#07080b",
   "orientation": "portrait",
@@ -34,6 +34,41 @@
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Report an emergency",
+      "short_name": "SOS",
+      "url": "/sos",
+      "icons": [
+        {
+          "src": "/icons/sos-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    },
+    {
+      "name": "Need blood",
+      "short_name": "Need blood",
+      "url": "/blood#need",
+      "icons": [
+        {
+          "src": "/icons/sos-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    },
+    {
+      "name": "Donate blood (walking blood bank)",
+      "short_name": "Donate",
+      "url": "/blood#donate",
+      "icons": [
+        {
+          "src": "/icons/sos-192.png",
+          "sizes": "192x192"
+        }
+      ]
     }
   ]
 }

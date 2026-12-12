@@ -1,0 +1,6 @@
+{
+  "_note": "Demo team: who gets the live tracking link on WhatsApp when a unit of this type is sent. Edit names / numbers here.",
+  "fire":      { "name": "Anjali", "phone": "+919352343476" },
+  "ambulance": { "name": "Aditya", "phone": "+919027544847" },
+  "police":    { "name": "Akshat", "phone": "+918755150533" }
+}

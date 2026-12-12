@@ -243,3 +243,19 @@ a.nav { display: block; text-align: center; color: var(--blue); font-weight: 600
 .cancel-req { display: block; width: 100%; margin-top: 12px; padding: 12px; border-radius: 12px; border: 1px solid var(--line); background: transparent; color: var(--muted); font: 600 13px Inter, sans-serif; cursor: pointer; }
 .cancel-req:hover { color: var(--text, #fff); border-color: currentColor; }
 .cancel-req:disabled { opacity: .6; cursor: default; }
+
+/* ---------- Android / phones: keep the map buttons reachable ----------
+   On phones the round map buttons sit just above the bottom sheet (its height is tracked in
+   --sheet-h by pwa.js), never under it or down by the gesture bar. */
+@media (max-width: 767px) {
+  .map-ctrls { top: auto; transform: none; bottom: calc(var(--sheet-h, 46vh) + 14px); gap: 10px; transition: bottom .25s; }
+  .fab { width: 50px; height: 50px; }
+  .sheet { padding-bottom: calc(22px + env(safe-area-inset-bottom)); }
+}
+@media (max-width: 767px) and (max-height: 700px) {
+  .map-ctrls { flex-direction: row; right: auto; left: 12px; }
+}
+/* installed app: leave room above the Android navigation bar */
+@media (display-mode: standalone) {
+  .sheet { padding-bottom: calc(30px + env(safe-area-inset-bottom)); }
+}

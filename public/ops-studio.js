@@ -8,6 +8,7 @@
 // studio.js calls the hooks returned by initOps(); everything else lives here.
 
 import { t as tr, applyI18n, onLangChange, addStrings } from './i18n.js';
+import { subscribe } from './live.js';
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const mins = (s) => (s >= 3600 ? `${(s / 3600).toFixed(1)} h` : `${Math.max(1, Math.round(s / 60))} min`);
 
@@ -29,7 +30,7 @@ export function initOps(ctx) {
   const links = document.querySelector('.activity .links');
   if (links) {
     const add = (href, text) => { const a = document.createElement('a'); a.href = href; a.target = '_blank'; a.textContent = text; links.insertBefore(a, links.querySelector('#resetBtn')); };
-    add('/hospital', 'Hospital desk ↗'); add('/traffic', 'Traffic room ↗'); add('/history', 'History ↗'); add('/sos', 'Citizen SOS ↗');
+    add('/hospital', 'Hospital desk ↗'); add('/traffic', 'Traffic room ↗'); add('/history', 'History ↗'); add('/sos', 'Citizen SOS ↗'); add('/blood', 'Blood desk ↗');
   }
 
   // ================= suggestions (units + hospitals) =================
@@ -282,9 +283,8 @@ export function initOps(ctx) {
   }
 
   // ================= server push: hospital replies, citizen SOS =================
-  const es = new EventSource('/api/rt/stream');
-  es.onmessage = async (m) => {
-    let msg; try { msg = JSON.parse(m.data); } catch { return; }
+  // (shared live connection: see live.js)
+  subscribe('*', async (msg) => {
     if (msg.type === 'hospital_ack') {
       log(`🏥 <b>${esc(msg.hospital)}</b> replied for ${esc(msg.callsign)}: <b>${HOSP_WORD[msg.status] || esc(msg.status)}</b>${msg.note ? ` · "${esc(msg.note)}"` : ''}`, msg.status === 'diverting' ? 'err' : 'ok');
       const e = state.dispatches[msg.dispatch_id];
@@ -301,7 +301,7 @@ export function initOps(ctx) {
         toast(`Citizen SOS: ${d.vehicle.callsign} dispatched`);
       } catch {}
     }
-  };
+  });
 
   // what a simulated trip would have taken in real life (sent to history)
   const simReport = (e) => (e.ops && e.mode !== 'gps'

@@ -106,6 +106,73 @@ let runId;
 let live;
 resetDb();
 
+// ---------- family / emergency contacts ----------
+// The caller (SOS page / tracking page) or the control room (demo contacts) adds phone numbers; each
+// gets the live tracking link: by SMS when an SMS provider is set up (notify.js), otherwise the page
+// shows one-tap WhatsApp / SMS buttons. Phone numbers are kept here only, never broadcast in full.
+const notify = require('./notify');
+// demo team (data/team.json): one person per service, gets every fire / ambulance / police trip's live link
+const TEAM_WORD = { fire: 'Fire team', ambulance: 'Ambulance team', police: 'Police team' };
+function loadTeam() {
+  try {
+    const t = JSON.parse(fs.readFileSync(path.join(__dirname, 'data', 'team.json'), 'utf8'));
+    const out = {};
+    for (const k of Object.keys(TEAM_WORD)) { const phone = t[k] && notify.normalisePhone(t[k].phone); if (phone) out[k] = { name: String(t[k].name || TEAM_WORD[k]).slice(0, 40), phone, role: TEAM_WORD[k] }; }
+    return out;
+  } catch { return {}; }
+}
+const team = loadTeam();
+const teamContacts = (type) => (team[type] ? [{ name: team[type].name, phone: team[type].phone, relation: 'team' }] : []);
+const contactStore = new Map();   // dispatch id -> [{ name, phone, relation, status }]
+const UNIT_WORD = { ambulance: 'ambulance', fire: 'fire engine', police: 'police unit' };
+const CALL_WORD = { cardiac: 'a heart problem', trauma: 'an injury', accident: 'a road accident', medical: 'a medical emergency', burns: 'burns', fire: 'a fire', crime: 'a crime / danger' };
+const baseUrl = (req) => (process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || `${String(req.headers['x-forwarded-proto'] || 'http').split(',')[0]}://${req.headers.host}`).replace(/\/$/, '');
+const trackLink = (d, base) => `${base}/track?id=${d.id}&key=${d.lite.trackingKey}`;
+function familyMessage(d, base, demo) {
+  const mins = Math.max(1, Math.round(d.toScene.eta_s / 60));
+  const unit = `${d.vehicle.callsign} (${UNIT_WORD[d.vehicle.type] || 'unit'})`;
+  const where = d.incident.address ? ` at ${String(d.incident.address).split(',').slice(0, 2).join(',')}` : '';
+  return demo
+    ? `EVRS Jaipur (live demo): ${unit} has been dispatched to ${CALL_WORD[d.incident.type] || 'an emergency'}${where}, about ${mins} min away. Watch it move live: ${trackLink(d, base)}`
+    : `EVRS Jaipur: ${d.incident.reporter || 'Someone in your family'} asked for help with ${CALL_WORD[d.incident.type] || 'an emergency'}${where}. ${unit} is on the way, about ${mins} min. Follow live: ${trackLink(d, base)}`;
+}
+function publishFamily(d) {
+  const fam = (contactStore.get(d.id) || []).map((c) => ({ name: c.name, relation: c.relation, phone: notify.maskPhone(c.phone), status: c.status }));
+  d.lite.family = fam;
+  const cur = live.dispatches[d.id];
+  if (cur && cur !== d.lite) cur.family = fam;
+  broadcast({ type: 'dispatch', d: cur || d.lite });
+}
+// adds contacts to a trip, texts them if SMS is set up; returns what the page needs for share buttons
+function addContacts(d, contacts, base, demo = false) {
+  const list = contactStore.get(d.id) || [];
+  for (const c of contacts) {
+    if (list.some((x) => x.phone === c.phone)) continue;
+    const entry = { ...c, status: notify.smsEnabled ? 'sending' : 'share', demo: demo || c.relation === 'demo' || c.relation === 'team' };
+    list.push(entry);
+    if (notify.smsEnabled) notify.sendSms(c.phone, familyMessage(d, base, entry.demo)).then((s) => { entry.status = s.status; publishFamily(d); });
+  }
+  contactStore.set(d.id, list.slice(0, 10));
+  if (list.length) publishFamily(d);
+  return list.map((c) => ({ name: c.name, relation: c.relation, phone: c.phone, status: c.status, message: familyMessage(d, base, c.demo) }));
+}
+
+// ---------- blood service (blood banks + walking blood bank) and people's reviews ----------
+const { createBlood } = require('./blood');
+const { createReviews } = require('./reviews');
+const blood = createBlood({ dataDir: DATA_DIR, broadcast: (m) => broadcast(m), haversine: (a, b) => haversine(a, b), notify });
+const reviews = createReviews({
+  dataDir: DATA_DIR, broadcast: (m) => broadcast(m),
+  verify: (ref, key) => {
+    const d = db.dispatches.find((x) => x.id === ref);
+    // trip ids restart at D1 after a reset, so the unique tracking key identifies the trip
+    if (d && d.lite.trackingKey === key) return { service: d.vehicle.type, ref: `${d.id}:${key}` };
+    const b = blood.findRequest(ref);
+    if (b && b.key === key) return { service: 'blood', ref: `${b.id}:${key}` };
+    return null;
+  },
+});
+
 // ---------- realtime (local mode): Server-Sent Events ----------
 const sseClients = new Set();
 function broadcast(msg) {
@@ -113,6 +180,61 @@ function broadcast(msg) {
   for (const c of sseClients) c.write(line);
 }
 setInterval(() => { for (const c of sseClients) c.write(': ping\n\n'); }, 25000);
+
+// ---------- live city: keeps every open page updating in real time ----------
+// pulse  (every 2 s): live counts for the KPI strip + server clock, so pages can show "updated just now"
+// patrol (every 3 s): free police units without a driver phone drive a slow beat around their station
+// hospital (every ~7 s): one hospital admits or discharges a patient, so bed counts move like a real city
+// Set LIVE_SIM=0 to turn off the simulated patrols and bed changes (the pulse always runs).
+const LIVE_SIM = process.env.LIVE_SIM !== '0';
+const PATROL_RADIUS_M = 1500;
+const patrol = {};   // vehicle id -> heading (degrees)
+function liveStats() {
+  const free = (t) => db.vehicles.filter((v) => v.type === t && v.status === 'available').length;
+  return {
+    amb: free('ambulance'), fire: free('fire'), pol: free('police'),
+    beds: db.hospitals.reduce((n, h) => n + Math.max(0, h.free_beds), 0),
+    icu: db.hospitals.reduce((n, h) => n + Math.max(0, h.icu_free || 0), 0),
+    active: db.dispatches.filter((d) => !['completed', 'cancelled'].includes(d.status)).length,
+    viewers: sseClients.size,
+  };
+}
+setInterval(() => { if (sseClients.size) broadcast({ type: 'pulse', ts: Date.now(), stats: liveStats() }); }, 2000);
+setInterval(() => {
+  if (!LIVE_SIM || !sseClients.size) return;
+  const units = [];
+  for (const v of db.vehicles) {
+    if (v.type !== 'police' || v.status !== 'available') continue;
+    const g = live.vehicles[v.id];
+    if (g && g.source === 'gps' && g.status !== 'offline' && Date.now() - g.timestamp < 60000) continue;   // a real phone is driving it
+    const st = db.stations.find((s) => s.id === v.station) || v;
+    let hd = patrol[v.id] ?? Math.random() * 360;
+    if (haversine(v, st) > PATROL_RADIUS_M) {   // turn back towards the station
+      hd = (Math.atan2(st.lng - v.lng, st.lat - v.lat) * 180) / Math.PI;
+    } else hd += (Math.random() - 0.5) * 50;
+    hd = (hd + 360) % 360;
+    patrol[v.id] = hd;
+    const step = 35 + Math.random() * 35;   // metres per tick (~40-80 km/h city crawl)
+    v.lat += (step * Math.cos((hd * Math.PI) / 180)) / 111320;
+    v.lng += (step * Math.sin((hd * Math.PI) / 180)) / (111320 * Math.cos((v.lat * Math.PI) / 180));
+    units.push({ id: v.id, lat: +v.lat.toFixed(6), lng: +v.lng.toFixed(6), heading: Math.round(hd) });
+  }
+  if (units.length) broadcast({ type: 'patrol', ts: Date.now(), units });
+}, 3000);
+setInterval(() => {
+  if (!LIVE_SIM || !sseClients.size || !db.hospitals.length) return;
+  const pool = db.hospitals.filter((x) => !x.staffTs || Date.now() - x.staffTs > 5 * 60 * 1000);
+  if (!pool.length) return;
+  const h = pool[Math.floor(Math.random() * pool.length)];
+  h.base_beds ??= h.free_beds;
+  const admit = h.free_beds > Math.max(0, h.base_beds - 4) && (h.free_beds >= h.base_beds + 3 || Math.random() < 0.5);
+  h.free_beds = Math.max(0, h.free_beds + (admit ? -1 : 1));
+  if (typeof h.icu_free === 'number' && Math.random() < 0.25) {
+    h.base_icu ??= h.icu_free;
+    h.icu_free = Math.max(0, Math.min(h.base_icu + 2, h.icu_free + (Math.random() < 0.5 ? -1 : 1)));
+  }
+  broadcast({ type: 'hospital', hospital: hospitalInfo(h), change: admit ? 'admit' : 'discharge' });
+}, 7000);
 
 // compact dispatch record shared with driver app and tracking page
 function liteDispatch(d) {
@@ -562,7 +684,7 @@ function readBody(req) {
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json; charset=utf-8' };
 function serveStatic(req, res) {
   let urlPath = decodeURIComponent(new URL(req.url, 'http://x').pathname);
-  if (['/driver', '/track', '/classic', '/hospital', '/traffic', '/sos', '/history'].includes(urlPath)) urlPath += '.html';   // pretty URLs
+  if (['/driver', '/track', '/classic', '/hospital', '/traffic', '/sos', '/history', '/blood'].includes(urlPath)) urlPath += '.html';   // pretty URLs
   const file = path.normalize(path.join(PUBLIC_DIR, urlPath === '/' ? 'index.html' : urlPath));
   if (!file.startsWith(PUBLIC_DIR)) return send(res, 403, { error: 'Forbidden' });
   fs.readFile(file, (err, buf) => {
@@ -577,6 +699,9 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   const p = url.pathname;
   try {
+    const helpers = { send, readBody, httpError, baseUrl: baseUrl(req) };
+    if (await blood.handle(req, res, p, url, helpers)) return;
+    if (await reviews.handle(req, res, p, url, helpers)) return;
     if (req.method === 'GET' && p === '/api/state') {
       return send(res, 200, { stations: db.stations, areas: AREAS, vehicles: db.vehicles, hospitals: db.hospitals, dispatches: db.dispatches.filter((d) => d.status !== 'completed').length });
     }
@@ -593,13 +718,28 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && p === '/api/dispatch') {
       const who = requireDispatcher(req);
       const b = await readBody(req);
-      return send(res, 201, await dispatch({ ...b, source: 'dispatcher', reporter: who }));
+      const d = await dispatch({ ...b, source: 'dispatcher', reporter: who });
+      // demo contacts: the control room's saved numbers + DEMO_CONTACTS from the server settings
+      const family_share = addContacts(d, [...teamContacts(d.vehicle.type), ...notify.cleanContacts(b.contacts, 10), ...notify.demoContacts()], baseUrl(req), true);
+      return send(res, 201, { ...d, family_share, sms: notify.smsEnabled });
     }
     // citizen app: report an emergency from a phone (no sign-in; auto-assigns the fastest unit)
     if (req.method === 'POST' && p === '/api/sos') {
       const b = await readBody(req);
       const d = await dispatch({ lat: b.lat, lng: b.lng, type: b.type, severity: b.severity || 4, address: b.address, source: 'citizen', reporter: b.name ? String(b.name).slice(0, 60) : null });
-      return send(res, 201, { id: d.id, trackingKey: d.lite.trackingKey, callsign: d.vehicle.callsign, eta_s: d.toScene.eta_s, hospital: d.hospital?.name || null });
+      const family_share = addContacts(d, [...notify.cleanContacts(b.contacts), ...teamContacts(d.vehicle.type), ...notify.demoContacts()], baseUrl(req));   // caller's family first
+      return send(res, 201, { id: d.id, trackingKey: d.lite.trackingKey, callsign: d.vehicle.callsign, vehicle_type: d.vehicle.type, eta_s: d.toScene.eta_s, hospital: d.hospital?.name || null, family_share, sms: notify.smsEnabled });
+    }
+    // caller adds family numbers later, from the tracking page (needs the trip's tracking key)
+    const fc = p.match(/^\/api\/dispatches\/(D\d+)\/contacts$/);
+    if (fc && (req.method === 'POST' || req.method === 'GET')) {
+      const d = db.dispatches.find((x) => x.id === fc[1]);
+      if (!d) throw httpError(404, 'Trip not found');
+      const b = req.method === 'POST' ? await readBody(req) : { key: url.searchParams.get('key') };
+      if (!b.key || b.key !== d.lite.trackingKey) throw httpError(403, 'This link is not valid for this trip');
+      const contacts = notify.cleanContacts(b.contacts);
+      if (req.method === 'POST' && !contacts.length) throw httpError(400, 'Enter a valid phone number');
+      return send(res, 200, { family_share: addContacts(d, contacts, baseUrl(req)), sms: notify.smsEnabled });
     }
     const m = p.match(/^\/api\/dispatches\/(D\d+)\/complete$/);
     if (req.method === 'POST' && m) { requireDispatcher(req); const b = await readBody(req);
@@ -679,6 +819,8 @@ const server = http.createServer(async (req, res) => {
         if (Number.isInteger(b.free_beds) && b.free_beds >= 0) h.free_beds = b.free_beds;
         if (Number.isInteger(b.icu_free) && b.icu_free >= 0) h.icu_free = b.icu_free;
         h.connected = true;
+        h.staffTs = Date.now();   // staff numbers win: the live-city simulation leaves this hospital alone for a while
+        h.base_beds = h.free_beds; h.base_icu = h.icu_free;
         broadcast({ type: 'hospital', hospital: hospitalInfo(h) });
         return send(res, 200, hospitalInfo(h));
       }
@@ -743,10 +885,10 @@ const server = http.createServer(async (req, res) => {
       if (!Number.isFinite(lat) || !Number.isFinite(lng)) throw httpError(400, 'lat and lng required');
       return send(res, 200, await reverseGeocode(lat, lng));
     }
-    if (req.method === 'POST' && p === '/api/reset') { requireDispatcher(req); traffic.clearJams(); resetDb(); broadcast({ type: 'reset' }); return send(res, 200, { ok: true }); }
+    if (req.method === 'POST' && p === '/api/reset') { requireDispatcher(req); traffic.clearJams(); resetDb(); blood.reset(); contactStore.clear(); broadcast({ type: 'reset' }); return send(res, 200, { ok: true }); }
 
     // ----- realtime / live tracking -----
-    if (req.method === 'GET' && p === '/api/config') return send(res, 200, { publicUrl: process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || null, runId });
+    if (req.method === 'GET' && p === '/api/config') return send(res, 200, { publicUrl: process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || null, runId, sms: notify.smsEnabled, demoContacts: notify.demoContacts().length, team });
     if (req.method === 'GET' && p === '/api/rt/stream') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
       res.write(`data: ${JSON.stringify({ type: 'snapshot', vehicles: live.vehicles, dispatches: live.dispatches })}\n\n`);

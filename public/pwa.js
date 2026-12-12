@@ -29,6 +29,7 @@ css.textContent = `
 .pwa-pill.ok { background: #d4ff3a; }
 .pwa-pill.gone { opacity: 0; }
 .pwa-banner { position: fixed; left: 12px; right: 12px; bottom: max(12px, env(safe-area-inset-bottom)); z-index: 9998; margin: 0 auto; max-width: 440px; display: grid; grid-template-columns: 44px 1fr; gap: 4px 12px; align-items: center; padding: 14px; border-radius: 6px; background: #0d1014; color: #e9edf2; border: 1px solid rgba(196,220,255,.18); border-top: 3px solid #d4ff3a; box-shadow: 0 18px 50px rgba(0,0,0,.5); font: 14px/1.4 system-ui, "Segoe UI", sans-serif; animation: pwa-up .35s cubic-bezier(.2,.8,.2,1); }
+.pwa-banner.top { bottom: auto; top: calc(88px + env(safe-area-inset-top)); border-top-width: 1px; border-bottom: 3px solid #d4ff3a; }
 .pwa-banner img { width: 44px; height: 44px; border-radius: 10px; grid-row: span 2; }
 .pwa-banner b { font-size: 14.5px; }
 .pwa-banner p { margin: 0; color: #9aa4b2; font-size: 12.5px; }
@@ -72,7 +73,8 @@ function showBanner(kind) {
   if (Date.now() - Number(localStorage.getItem(DISMISS_KEY) || 0) < 7 * 864e5) return;   // asked again after a week
   if (kind === 'prompt' && !deferred) return;
   const b = document.createElement('div');
-  b.className = 'pwa-banner'; b.setAttribute('role', 'dialog'); b.setAttribute('aria-label', s(kind === 'ios' ? 'iosT' : 'installT'));
+  // map pages (driver, tracking): the bottom belongs to the sheet and its buttons, so the banner goes on top
+  b.className = 'pwa-banner' + (document.querySelector('.sheet') ? ' top' : ''); b.setAttribute('role', 'dialog'); b.setAttribute('aria-label', s(kind === 'ios' ? 'iosT' : 'installT'));
   b.innerHTML = `<img src="${iconHref()}" alt="" /><b>${s(kind === 'ios' ? 'iosT' : 'installT')}</b>
     <p>${kind === 'ios' ? s('iosD').replace('{share}', SHARE_ICON) : s('installD')}</p>
     <div class="acts"><button type="button" class="no">${s('later')}</button>${kind === 'ios' ? '' : `<button type="button" class="go">${s('install')}</button>`}</div>`;
@@ -100,3 +102,14 @@ addEventListener('offline', netState);
 if (!navigator.onLine) addEventListener('DOMContentLoaded', netState);
 
 export { install };
+
+// ---- map pages: track the bottom sheet's height so floating buttons can sit just above it ----
+function watchSheet() {
+  const sheet = document.querySelector('.sheet');
+  if (!sheet || !('ResizeObserver' in window)) return;
+  const set = () => document.documentElement.style.setProperty('--sheet-h', `${Math.round(sheet.getBoundingClientRect().height)}px`);
+  new ResizeObserver(set).observe(sheet);
+  addEventListener('resize', set);
+  set();
+}
+if (document.readyState === 'loading') addEventListener('DOMContentLoaded', watchSheet); else watchSheet();

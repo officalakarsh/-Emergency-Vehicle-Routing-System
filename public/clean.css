@@ -1,0 +1,138 @@
+/* EVRS "Clean" theme: loaded after studio.css (and the page's other stylesheets).
+   One typeface (Inter), bold sentence-case text, black-and-white UI chrome, soft corners.
+   Colour is kept only for meaning: unit types, incidents, severity, hospital, blood.
+   Remove the <link href="clean.css"> line from a page to get the original Night Shift look back. */
+:root {
+  --sans: 'Inter', var(--indic), system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --cond: var(--sans);
+  --mono: var(--sans);
+  --r: 10px;
+  --hazard: none;
+}
+[data-theme="dark"] {
+  --bg: #0c0e12;
+  --surface: #121419;
+  --surface-2: #181b21;
+  --surface-3: #1e2229;
+  --line: rgba(255, 255, 255, .07);
+  --line-2: rgba(255, 255, 255, .12);
+  --text: #f1f3f6;
+  --muted: #98a0ab;
+  --faint: #2e333b;
+  --signal: #f1f3f6;          /* primary action = plain white */
+  --on-signal: #0c0e12;
+  --signal-ink: #f1f3f6;
+}
+[data-theme="light"] {
+  --bg: #f4f5f7;
+  --surface: #ffffff;
+  --surface-2: #f7f8fa;
+  --surface-3: #ffffff;
+  --line: rgba(15, 18, 24, .08);
+  --line-2: rgba(15, 18, 24, .14);
+  --text: #0f1218;
+  --muted: #5f6672;
+  --faint: #dfe2e7;
+  --signal: #0f1218;          /* primary action = plain black */
+  --on-signal: #ffffff;
+  --signal-ink: #0f1218;
+}
+
+/* ---------- type: one font, sentence case, bold where it matters ---------- */
+body { font-family: var(--sans); }
+body, body * {                                             /* no spaced-out ALL CAPS anywhere */
+  text-transform: none !important;
+  letter-spacing: normal !important;
+}
+.console { counter-reset: none; }
+.console::before { display: none; }                       /* hazard stripe */
+.console > * { padding: 18px 20px; }
+.eyebrow { font: 700 14px/1 var(--sans); color: var(--text); }
+.eyebrow::before { display: none !important; }            /* "01 / 02" section numbers */
+.word b { font: 800 20px/1 var(--sans); }
+.word small { font: 500 12px/1 var(--sans); color: var(--muted); }
+.live { font: 600 12px var(--sans); }
+
+/* ---------- KPIs ---------- */
+.stats { gap: 8px; padding: 16px 20px !important; border-bottom: 1px solid var(--line); }
+.stats div { padding: 12px; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface-2); }
+.stats div + div { padding-left: 12px; border-left: 1px solid var(--line); }
+.stats b { font: 800 26px/1 var(--sans); }
+.stats span { font: 600 12px var(--sans); color: var(--muted); }
+.stats i { border-radius: 50%; width: 7px !important; height: 7px !important; }
+
+/* ---------- incident form ---------- */
+.search { height: 46px; background: var(--surface-2); border-color: var(--line-2); }
+.search:focus-within { border-color: var(--text); box-shadow: none; }
+.search kbd { display: none; }
+.search .loc { border-radius: 8px; }
+.pin-info b, .pin-acc { font-family: var(--sans); }
+.types { gap: 6px; background: none; border: 0; overflow: visible; }
+.types::after { display: none; }
+.types button { height: 38px; border: 1px solid var(--line-2); border-radius: 999px; font: 600 13px var(--sans); color: var(--text); background: transparent; }
+.types button::before { width: 8px; height: 8px; border-radius: 50%; opacity: 1; }
+.types button.active { background: color-mix(in srgb, var(--c) 18%, transparent); border-color: var(--c); box-shadow: none; }
+.sev { gap: 4px; }
+.sev button { border-radius: 4px; }
+.sev-label { font: 700 15px/1 var(--sans); }
+.sev-label .muted { font: 500 12px var(--sans); }
+.dispatch { height: 52px; border-radius: var(--r); font: 700 16px/1 var(--sans); }
+.dispatch::before { display: none; }
+.dispatch:disabled { background: var(--surface-2); border: 1px solid var(--line-2); color: var(--muted); }
+.dispatch .spinner { border-color: color-mix(in srgb, var(--on-signal) 25%, transparent); border-top-color: var(--on-signal); }
+.try { font: 600 12px var(--sans); }
+.try button { font: 500 12.5px var(--sans); border-radius: 999px; padding: 5px 11px; opacity: 1; background: var(--surface-2); border-color: var(--line); }
+.try button:hover { border-color: var(--text); color: var(--text); }
+.area-sel { height: 42px; font: 500 13.5px var(--sans); }
+
+/* ---------- trips in motion + activity ---------- */
+.count { font: 700 12px var(--sans); border-radius: 999px; padding: 2px 8px; }
+.avg { font: 500 12.5px var(--sans); }
+.avg b { font: 700 15px var(--sans); }
+.empty { background: none; border: 1px solid var(--line); font-size: 13px; }
+.disp { border-left-width: 1px; border-radius: var(--r); }
+.disp::before { content: ''; position: absolute; left: 0; top: 12px; bottom: 12px; width: 3px; border-radius: 0 3px 3px 0; background: var(--c, var(--accent)); }
+.chip-u { font: 700 15px var(--sans); }
+.chip-u i { border-radius: 6px; }
+.activity summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.links { flex-wrap: wrap; justify-content: flex-end; gap: 4px 12px; font: 500 12px var(--sans); }
+.links a, .links button { white-space: nowrap; }
+.log time { font: 500 11px var(--sans); }
+
+/* ---------- map overlays ---------- */
+.glass { border-radius: var(--r); box-shadow: 0 8px 24px -12px rgba(0, 0, 0, .45); }
+.hint { border-left: 0; font: 500 13px var(--sans); color: var(--text); padding: 9px 14px; }
+.controls { border-radius: var(--r); }
+.controls button.txt { font: 700 12px var(--sans); }
+.controls button.on { background: var(--surface-3); color: var(--text); box-shadow: inset 3px 0 0 var(--text); }
+.more-btn:hover, .more-btn.on { background: var(--surface-3); color: var(--text); border-color: var(--line-2); }
+.more-menu { border-top-width: 1px; border-top-color: var(--line-2); border-radius: var(--r); }
+.more-h { font: 700 13px var(--sans); }
+.more-h small { font: 500 11px var(--sans); color: var(--muted); }
+.legend { font: 600 12px var(--sans); gap: 14px; padding: 9px 14px; }
+.legend i { width: 9px; height: 9px; border-radius: 50%; }
+.legend i.sq { width: 9px; height: 9px; border-radius: 3px; }
+.toast { border-left: 0; border-radius: var(--r); font-weight: 600; }
+
+/* ---------- map markers: one family of round, white-ringed dots ---------- */
+.unit { width: 22px; height: 22px; }
+.unit b { border-radius: 50%; border: 2px solid #fff; box-shadow: 0 2px 6px rgba(0, 0, 0, .45); }
+.unit b svg { width: 11px; height: 11px; }
+.unit .halo { border-radius: 50%; }
+.unit.busy b { filter: none; opacity: .45; }
+.unit.gps b { box-shadow: 0 0 0 2px var(--ok), 0 2px 6px rgba(0, 0, 0, .45); }
+.hosp-mk { width: 20px; height: 20px; border-radius: 6px; background: var(--hosp); color: #fff; border: 2px solid #fff; font: 800 11px/16px var(--sans); box-shadow: 0 2px 6px rgba(0, 0, 0, .45); }
+.hosp-mk::after { display: none; }
+.hosp-mk.full { background: #8a929d; color: #fff; border-color: #fff; }
+.blood-mk { width: 16px; height: 16px; border-width: 2px; box-shadow: 0 2px 6px rgba(0, 0, 0, .45); }
+.blood-mk::after { inset: 3.5px; }
+
+/* ---------- popups + modal ---------- */
+.maplibregl-popup-content { border-radius: var(--r) !important; font-family: var(--sans); }
+.maplibregl-popup-content b:first-child { font: 700 14px/1.25 var(--sans); }
+.modal-card { border-radius: 14px; }
+
+/* ---------- install banner (styles injected by pwa.js): match the theme instead of lime ---------- */
+html body .pwa-banner { border-radius: 14px; border-top: 1px solid rgba(255, 255, 255, .14); border-bottom: 1px solid rgba(255, 255, 255, .14); font-family: var(--sans); }
+html body .pwa-banner .go { background: #f1f3f6; color: #0c0e12; border-radius: 8px; font-weight: 700; }
+html body .pwa-pill.ok { background: #f1f3f6; }

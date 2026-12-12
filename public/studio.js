@@ -3,7 +3,9 @@
 // Falls back to raster tiles if vector tiles fail, and to /classic (Leaflet)
 // if the browser has no WebGL, so there is always a map.
 import { initRealtime } from './rt.js';
+import { subscribe, onStatus } from './live.js';
 import { initOps } from './ops-studio.js';
+import { initBlood, demoContacts } from './ops-blood.js';
 import { t, applyI18n, onLangChange, mountLangMenu } from './i18n.js';
 import { getCurrentLocation, gpsHelp, helpCardHtml, permissionState, placeName, accuracyInfo, agoWords, distanceWords, distanceKm, CITY } from './geo.js';
 
@@ -86,6 +88,7 @@ async function main() {
   $('#rtMode').textContent = rt.mode === 'firebase' ? 'Firebase' : 'Local';
   $('#driverLink').href = publicBase + '/driver';
   // control-room features: sign-in, suggestions, traffic, green corridor, hospital coordination
+  const blood = initBlood({ map, log: (...a) => log(...a), toast: (...a) => toast(...a), $ });
   const ops = initOps({ map, state, $, log, toast, prepLeg, along, styleRoutes, startDispatch: (d) => startDispatch(d), cancelTrip: (e, by) => cancelTrip(e, by) });
 
   // ---------------- geometry helpers ----------------
@@ -428,9 +431,10 @@ async function main() {
     btn.classList.add('loading'); btn.disabled = true;
     btn.classList.add('busy-i18n'); btn.querySelector('.label').textContent = t('dispatching');
     try {
-      const d = await api('/api/dispatch', { method: 'POST', body: JSON.stringify({ lat: pin.lat, lng: pin.lng, type: state.type, severity: state.sev, address: pin.address, ...ops.selection() }) });
+      const d = await api('/api/dispatch', { method: 'POST', body: JSON.stringify({ lat: pin.lat, lng: pin.lng, type: state.type, severity: state.sev, address: pin.address, ...ops.selection(), contacts: demoContacts() }) });
       clearPin();
       startDispatch(d);
+      blood.afterDispatch(d);
     } catch (e) { toast(e.message); log(escapeHtml(e.message), 'err'); }
     finally {
       btn.classList.remove('loading');
@@ -784,6 +788,60 @@ async function main() {
       ops.onProgress(e, e.rec.marker.getLngLat().toArray(), performance.now());   // corridor + traffic for live-GPS trips too
     }
   });
+
+  // ---------------- live city: server heartbeat, patrols, hospital beds ----------------
+  // The server pushes a pulse every 2 s, police patrol positions every 3 s and hospital bed changes,
+  // so the numbers and the map keep moving on their own, like a real control room.
+  const liveEl = document.querySelector('.top .live');
+  const modeName = rt.mode === 'firebase' ? 'Firebase' : 'Live';
+  let lastPulse = 0;
+  function setKpi(id, val) {
+    const el = $(id); if (!el || el.textContent === String(val)) return;
+    el.textContent = val;
+    el.classList.remove('bump'); void el.offsetWidth; el.classList.add('bump');
+  }
+  function renderLiveBadge() {
+    const fresh = Date.now() - lastPulse < 6000;
+    liveEl.classList.toggle('off', !fresh);
+    $('#rtMode').textContent = fresh ? `${modeName} · ${new Date().toLocaleTimeString([], { hour12: false })}` : 'Reconnecting…';
+  }
+  setInterval(renderLiveBadge, 1000);
+  onStatus((ok) => { if (!ok) { lastPulse = 0; renderLiveBadge(); } });
+  subscribe('pulse', (m) => {
+    lastPulse = Date.now();
+    const s = m.stats || {};
+    setKpi('#kAmb', s.amb); setKpi('#kFire', s.fire); setKpi('#kPol', s.pol); setKpi('#kBeds', s.beds);
+    renderLiveBadge();
+  });
+  // glide markers between patrol fixes instead of jumping
+  function glide(rec, to, ms = 2800) {
+    const from = rec.marker.getLngLat().toArray(), t0 = performance.now();
+    cancelAnimationFrame(rec.glideRaf);
+    const step = (now) => {
+      if (rec.moving || gpsFresh(rec)) return;
+      const k = Math.min(1, (now - t0) / ms);
+      rec.marker.setLngLat([from[0] + (to[0] - from[0]) * k, from[1] + (to[1] - from[1]) * k]);
+      if (k < 1) rec.glideRaf = requestAnimationFrame(step);
+    };
+    rec.glideRaf = requestAnimationFrame(step);
+  }
+  subscribe('patrol', (m) => {
+    for (const u of m.units || []) {
+      const rec = state.vehicles[u.id];
+      if (!rec || rec.moving || gpsFresh(rec) || rec.data.status !== 'available') continue;
+      rec.data.lat = u.lat; rec.data.lng = u.lng;
+      if (document.hidden) rec.marker.setLngLat([u.lng, u.lat]); else glide(rec, [u.lng, u.lat]);
+    }
+  });
+  subscribe('hospital', (m) => {
+    const h = m.hospital; if (!h || !state.hospitals[h.id]) return;
+    updateHospital({ ...state.hospitals[h.id].data, ...h });
+    const el = state.hospitals[h.id].marker.getElement();
+    el.classList.remove('ping'); void el.offsetWidth; el.classList.add('ping');
+    refresh3D(); renderKpis();
+  });
+  subscribe('reset', () => refreshState().catch(() => {}));
+  setInterval(() => { if (!document.hidden) refreshState().catch(() => {}); }, 30000);   // safety net if a push is missed
 
   // ---------------- language (⋮ menu in the corner) ----------------
   mountLangMenu($('#moreBtn'), $('#moreMenu'));

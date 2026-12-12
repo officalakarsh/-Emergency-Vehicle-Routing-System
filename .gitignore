@@ -3,3 +3,5 @@ node_modules/
 *.log
 .DS_Store
 data/history.json
+data/donors-registered.json
+data/reviews.json
