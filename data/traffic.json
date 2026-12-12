@@ -1,0 +1,17 @@
+[
+  { "id": "T1",  "name": "Jagatpura Railway Phatak",          "lat": 26.8296, "lng": 75.8587, "radius_m": 260, "base": 0.75, "max_delay_s": 300 },
+  { "id": "T2",  "name": "Gopalpura Mod, Tonk Road",          "lat": 26.8618, "lng": 75.7985, "radius_m": 280, "base": 0.65, "max_delay_s": 200 },
+  { "id": "T3",  "name": "Tonk Phatak",                       "lat": 26.8757, "lng": 75.8016, "radius_m": 250, "base": 0.6,  "max_delay_s": 180 },
+  { "id": "T4",  "name": "Sodala, Ajmer Road",                "lat": 26.9030, "lng": 75.7740, "radius_m": 300, "base": 0.6,  "max_delay_s": 180 },
+  { "id": "T5",  "name": "200 Feet Bypass, Ajmer Road",       "lat": 26.8935, "lng": 75.7380, "radius_m": 320, "base": 0.55, "max_delay_s": 170 },
+  { "id": "T6",  "name": "Chandpole Bazaar",                  "lat": 26.9258, "lng": 75.8155, "radius_m": 260, "base": 0.7,  "max_delay_s": 220 },
+  { "id": "T7",  "name": "Badi Chaupar, Walled City",         "lat": 26.9246, "lng": 75.8275, "radius_m": 260, "base": 0.75, "max_delay_s": 240 },
+  { "id": "T8",  "name": "MI Road, Panch Batti",              "lat": 26.9165, "lng": 75.8075, "radius_m": 260, "base": 0.6,  "max_delay_s": 180 },
+  { "id": "T9",  "name": "Sindhi Camp Bus Stand",             "lat": 26.9225, "lng": 75.7996, "radius_m": 260, "base": 0.65, "max_delay_s": 200 },
+  { "id": "T10", "name": "Gaurav Tower, Malviya Nagar",       "lat": 26.8540, "lng": 75.8090, "radius_m": 250, "base": 0.5,  "max_delay_s": 150 },
+  { "id": "T11", "name": "Sitapura Circle, Tonk Road",        "lat": 26.7850, "lng": 75.8270, "radius_m": 280, "base": 0.5,  "max_delay_s": 160 },
+  { "id": "T12", "name": "Amrapali Circle, Vaishali Nagar",   "lat": 26.9118, "lng": 75.7437, "radius_m": 250, "base": 0.5,  "max_delay_s": 150 },
+  { "id": "T13", "name": "Khatipura Road, Jhotwara",          "lat": 26.9425, "lng": 75.7530, "radius_m": 260, "base": 0.5,  "max_delay_s": 150 },
+  { "id": "T14", "name": "Transport Nagar, Agra Road",        "lat": 26.9165, "lng": 75.8520, "radius_m": 280, "base": 0.55, "max_delay_s": 170 },
+  { "id": "T15", "name": "Durgapura, Tonk Road",              "lat": 26.8505, "lng": 75.7960, "radius_m": 260, "base": 0.55, "max_delay_s": 160 }
+]

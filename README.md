@@ -15,7 +15,8 @@ node server.js
 
 | Page | Who | What it does |
 | --- | --- | --- |
-| `/` | Control room | Dashboard: dispatch, every unit on the map, switches to the driver's real GPS when the driver app is online |
+| `/` | Control room | Minimal console beside a **3D map** (extruded buildings, hospital pillars whose height = free beds, glowing routes that fade behind the unit, light/dark theme, 2D/3D toggle, follow camera). Switches to the driver's real GPS when the driver app is online |
+| `/classic` | Control room (2D) | The original Leaflet dashboard. `/` falls back to it automatically if the browser has no WebGL |
 | `/driver` | Ambulance driver (phone) | Start shift, shares GPS every 2 s, receives jobs, route + Google Maps navigation, Arrived / To hospital / Handed over buttons. **Demo mode** drives the route without moving. |
 | `/track?id=D1` | Caller / family | Live map of the assigned unit, ETA, progress steps, driver name |
 
@@ -63,10 +64,13 @@ Incident types: `cardiac`, `trauma`, `accident`, `medical`, `burns` (ambulance +
 
 ## Dummy database
 
-`data/stations.json`, `data/vehicles.json`, `data/hospitals.json`, loaded into memory at start (Bengaluru coordinates). Edit them to change the city.
+`data/stations.json`, `data/vehicles.json`, `data/hospitals.json`, loaded into memory at start (Jaipur). Hospitals, police stations and the Khatipura Road fire station use their real OpenStreetMap locations; the other fire stations sit in the areas that have one (approximate points), and ambulance bases are placed at government hospitals. Bed counts, vehicles and drivers are demo values. Edit the files to change the city.
+
+`data/areas.json` lists 39 Jaipur localities (Walled City, C-Scheme, Mansarovar, Vaishali Nagar, Malviya Nagar, Jagatpura, Sitapura, Sanganer, Amer, …) grouped by zone, with centres taken from OpenStreetMap. They power the "Jump to an area" list, the area names on both maps (`GET /api/areas`), and instant matches in address search.
 
 ## Map and data services
 
+- 3D map: MapLibre GL JS (bundled in `public/vendor/maplibre`), vector tiles from OpenFreeMap (no API key). If they fail to load, the map switches to OpenStreetMap raster tiles.
 - Map tiles: © OpenStreetMap contributors, © CARTO
 - Routing: OSRM public demo server (`router.project-osrm.org`). Set `OSRM_URL` to use your own.
 - Geocoding: Nominatim (OpenStreetMap)

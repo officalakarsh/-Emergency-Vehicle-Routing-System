@@ -1,103 +1,128 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>EVRS · Emergency Vehicle Routing System</title>
+  <script>document.documentElement.dataset.theme = localStorage.getItem('evrs-theme') || 'dark'; document.documentElement.lang = localStorage.getItem('evrs-lang') || 'en';</script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="vendor/leaflet/leaflet.css" />
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <meta name="theme-color" content="#07090b" />
+  <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="vendor/maplibre/maplibre-gl.css" />
+  <link rel="stylesheet" href="studio.css" />
 </head>
 <body>
-  <div class="app">
-    <!-- ============ SIDEBAR ============ -->
-    <aside class="sidebar">
-      <header class="brand">
-        <div class="logo">
-          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
-        </div>
-        <div>
-          <h1>EVRS</h1>
-          <p>Emergency Vehicle Routing System</p>
-        </div>
-        <span class="live" title="Realtime backend"><i></i>LIVE · <span id="rtMode">…</span></span>
+  <div class="shell">
+    <!-- ============ CONSOLE (left) ============ -->
+    <aside class="console">
+      <header class="top">
+        <div class="mark" aria-hidden="true"><span></span></div>
+        <div class="word"><b>EVRS</b><small data-i18n="brand.sub">Jaipur control</small></div>
+        <span class="live" title="Realtime backend"><i></i><span id="rtMode">…</span></span>
+        <button id="themeBtn" class="ghost-icon" title="Switch light / dark" data-i18n-title="ctl.theme">
+          <svg class="moon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>
+          <svg class="sun" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+        </button>
       </header>
 
-      <section class="card">
-        <div class="card-title"><span class="step">1</span>Incident location</div>
+      <section class="stats">
+        <div><b id="kAmb">0</b><span><i style="--c:var(--amb)"></i><span data-i18n="stat.amb">Ambulance</span></span></div>
+        <div><b id="kFire">0</b><span><i style="--c:var(--fire)"></i><span data-i18n="stat.fire">Fire</span></span></div>
+        <div><b id="kPol">0</b><span><i style="--c:var(--pol)"></i><span data-i18n="stat.pol">Police</span></span></div>
+        <div><b id="kBeds">0</b><span><i style="--c:var(--hosp)"></i><span data-i18n="stat.beds">Beds</span></span></div>
+      </section>
+
+      <section class="compose">
+        <div class="eyebrow"><span data-i18n="sec.new">New incident</span></div>
         <div class="search">
-          <input id="addr" type="text" placeholder="Search an address or click the map…" autocomplete="off" />
-          <button id="addrBtn" class="icon-btn" title="Search">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input id="addr" type="text" placeholder="Search address, or click the map" data-i18n-ph="search.ph" autocomplete="off" />
+          <button id="locBtn" class="loc" type="button" title="Use the caller's current GPS location" data-i18n-title="loc.title">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3.2"/><circle cx="12" cy="12" r="7.5"/><path d="M12 1.5v3M12 19.5v3M1.5 12h3M19.5 12h3"/></svg>
           </button>
+          <kbd>↵</kbd>
           <ul id="addrResults" class="results"></ul>
         </div>
-        <div id="pinInfo" class="pin-info muted">No location yet: click anywhere on the map.</div>
+        <div id="pinInfo" class="pin-info muted">No location yet</div>
+        <div id="gpsBox"></div>
+
+        <div id="types" class="types">
+          <button data-type="cardiac" class="active" style="--c:var(--amb)" data-i18n="type.cardiac">Cardiac</button>
+          <button data-type="trauma" style="--c:var(--amb)" data-i18n="type.trauma">Trauma</button>
+          <button data-type="accident" style="--c:var(--amb)" data-i18n="type.accident">Accident</button>
+          <button data-type="medical" style="--c:var(--amb)" data-i18n="type.medical">Medical</button>
+          <button data-type="burns" style="--c:var(--amb)" data-i18n="type.burns">Burns</button>
+          <button data-type="fire" style="--c:var(--fire)" data-i18n="type.fire">Fire</button>
+          <button data-type="crime" style="--c:var(--pol)" data-i18n="type.crime">Crime</button>
+        </div>
+
+        <div class="sev-row">
+          <div id="sev" class="sev" aria-label="Severity">
+            <button data-sev="1" title="1 · Minor"></button><button data-sev="2" title="2 · Low"></button><button data-sev="3" title="3 · Moderate"></button><button data-sev="4" title="4 · High"></button><button data-sev="5" title="5 · Critical"></button>
+          </div>
+          <div class="sev-label"><span class="muted" data-i18n="sev">Severity</span> <b id="sevLabel">4 · High</b></div>
+        </div>
+
+        <button id="dispatchBtn" class="dispatch" disabled>
+          <span class="label" data-i18n="dispatch">Dispatch fastest unit</span><span class="spinner"></span>
+        </button>
+
+        <div class="try"><span data-i18n="drill">Drill</span>
+          <button data-scn="0"><span data-i18n="type.cardiac">Cardiac</span> · Raja Park</button>
+          <button data-scn="1"><span data-i18n="type.accident">Accident</span> · Ajmer Road</button>
+          <button data-scn="2"><span data-i18n="type.fire">Fire</span> · Johari Bazaar</button>
+          <button data-scn="3"><span data-i18n="type.accident">Accident</span> · Jagatpura</button>
+          <button data-scn="4"><span data-i18n="type.fire">Fire</span> · Sitapura</button>
+        </div>
+        <select id="areaSel" class="area-sel" aria-label="Jump to an area of Jaipur"><option value="">Jump to an area of Jaipur…</option></select>
       </section>
 
-      <section class="card">
-        <div class="card-title"><span class="step">2</span>Emergency type</div>
-        <div id="types" class="chips">
-          <button data-type="cardiac" class="chip active">❤️ Cardiac</button>
-          <button data-type="trauma" class="chip">🩸 Trauma</button>
-          <button data-type="accident" class="chip">🚗 Accident</button>
-          <button data-type="medical" class="chip">🩺 Medical</button>
-          <button data-type="burns" class="chip">♨️ Burns</button>
-          <button data-type="fire" class="chip">🔥 Fire</button>
-          <button data-type="crime" class="chip">🚓 Crime</button>
-        </div>
-        <div class="card-title sub">Severity</div>
-        <div id="sev" class="severity">
-          <button data-sev="1">1</button><button data-sev="2">2</button><button data-sev="3">3</button><button data-sev="4" class="active">4</button><button data-sev="5">5</button>
-        </div>
+      <section class="motion">
+        <div class="eyebrow"><span data-i18n="sec.motion">In motion</span> <span id="kActive" class="count">0</span><span class="avg"><span data-i18n="avg">avg ETA</span> <b id="kAvg">–</b></span></div>
+        <div id="active" class="runs"></div>
+        <div id="emptyActive" class="empty" data-i18n="empty">Nothing on the road. Drop a pin on the map to start.</div>
       </section>
 
-      <button id="dispatchBtn" class="dispatch" disabled>
-        <span class="label">Dispatch nearest-by-ETA unit</span>
-        <span class="spinner"></span>
-      </button>
-
-      <section class="card">
-        <div class="card-title">Quick demo scenarios <a id="driverLink" class="link" href="/driver" target="_blank">Driver app ↗</a></div>
-        <div class="scenarios">
-          <button data-scn="0">Cardiac arrest · Ejipura</button>
-          <button data-scn="1">Road accident · Silk Board</button>
-          <button data-scn="2">Building fire · Yeshwanthpur</button>
-        </div>
-      </section>
-
-      <section class="card grow">
-        <div class="card-title">Activity log <button id="resetBtn" class="link">Reset demo</button></div>
+      <details class="activity">
+        <summary class="eyebrow"><span data-i18n="activity">Activity</span> <span class="links"><a id="driverLink" href="/driver" target="_blank" data-i18n="link.driver">Driver app ↗</a><a href="/classic" data-i18n="link.classic">Classic view</a><button id="resetBtn" data-i18n="reset">Reset</button></span></summary>
         <ol id="log" class="log"></ol>
-      </section>
+      </details>
     </aside>
 
-    <!-- ============ MAP + OVERLAYS ============ -->
+    <!-- ============ 3D MAP (right) ============ -->
     <main class="stage">
       <div id="map"></div>
 
-      <div class="kpis">
-        <div class="kpi"><span id="kAmb">0</span><label>Ambulances free</label></div>
-        <div class="kpi"><span id="kFire">0</span><label>Fire units free</label></div>
-        <div class="kpi"><span id="kPol">0</span><label>Police free</label></div>
-        <div class="kpi"><span id="kBeds">0</span><label>Hospital beds</label></div>
-        <div class="kpi accent"><span id="kActive">0</span><label>Active dispatches</label></div>
-        <div class="kpi"><span id="kAvg">–</span><label>Avg ETA to scene</label></div>
+      <div class="hint glass" id="hint" data-i18n="hint">Click the map to place an incident · drag the pin to adjust</div>
+
+      <!-- ⋮ menu in the very corner: language -->
+      <div class="more">
+        <button id="moreBtn" class="more-btn glass" type="button" aria-haspopup="menu" aria-expanded="false" title="More options" data-i18n-title="menu.more">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg>
+        </button>
+        <div id="moreMenu" class="more-menu" role="menu" hidden>
+          <div class="more-h"><span data-i18n="menu.lang">Language</span><small>EN · 10 Indian</small></div>
+          <div class="langs" data-langs></div>
+        </div>
       </div>
 
-      <div id="active" class="active-panel"></div>
+      <div class="controls glass">
+        <button id="zoomIn" title="Zoom in" data-i18n-title="ctl.zoomIn">+</button>
+        <button id="zoomOut" title="Zoom out" data-i18n-title="ctl.zoomOut">−</button>
+        <hr />
+        <button id="viewBtn" class="txt on" title="Toggle 3D" data-i18n-title="ctl.3d">3D</button>
+        <button id="homeBtn" title="Whole city" data-i18n-title="ctl.home"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+        <button id="followBtn" title="Follow the active unit" data-i18n-title="ctl.follow"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
+        <hr />
+        <button id="speedBtn" class="txt" title="Simulation speed" data-i18n-title="ctl.speed">30×</button>
+      </div>
 
-      <div class="legend">
-        <div><i class="dot amb"></i>Ambulance</div>
-        <div><i class="dot fire"></i>Fire</div>
-        <div><i class="dot pol"></i>Police</div>
-        <div><i class="dot hosp"></i>Hospital</div>
-        <div><i class="line scene"></i>To scene</div>
-        <div><i class="line hosp"></i>To hospital</div>
-        <div class="speed">Sim speed
-          <select id="speed"><option value="15">15×</option><option value="30" selected>30×</option><option value="60">60×</option></select>
-        </div>
+      <div class="legend glass">
+        <span><i style="--c:var(--amb)"></i><span data-i18n="stat.amb">Ambulance</span></span>
+        <span><i style="--c:var(--fire)"></i><span data-i18n="stat.fire">Fire</span></span>
+        <span><i style="--c:var(--pol)"></i><span data-i18n="stat.pol">Police</span></span>
+        <span><i class="sq" style="--c:var(--hosp)"></i><span data-i18n="legend.hosp">Hospital · height = free beds</span></span>
       </div>
 
       <div id="toast" class="toast"></div>
@@ -107,12 +132,12 @@
   <!-- ============ DECISION MODAL ============ -->
   <div id="modal" class="modal hidden">
     <div class="modal-card">
-      <button class="close" id="modalClose">×</button>
+      <button class="close" id="modalClose" aria-label="Close">×</button>
       <div id="modalBody"></div>
     </div>
   </div>
 
-  <script src="vendor/leaflet/leaflet.js"></script>
-  <script type="module" src="app.js"></script>
+  <script src="vendor/maplibre/maplibre-gl.js"></script>
+  <script type="module" src="studio.js"></script>
 </body>
 </html>

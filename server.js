@@ -3,6 +3,7 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 
 const PORT = process.env.PORT || 3000;
 const OSRM = (process.env.OSRM_URL || 'https://router.project-osrm.org').replace(/\/$/, '');
@@ -13,6 +14,33 @@ const PUBLIC_DIR = path.join(__dirname, 'public');
 // ---------- in-memory "database" loaded from JSON ----------
 const load = (f) => JSON.parse(fs.readFileSync(path.join(DATA_DIR, f), 'utf8'));
 let db;
+// Jaipur localities (sub-areas) for quick jump, map labels and offline-friendly search
+const AREAS = load('areas.json');
+const areaMatches = (q) => { const n = q.toLowerCase().replace(/,?\s*jaipur$/, '').trim(); return n.length < 3 ? [] : AREAS.filter((a) => a.name.toLowerCase().includes(n) || a.id.includes(n.replace(/\s+/g, '-'))); };
+
+// traffic intelligence (simulated congestion) + green corridor (real OSM junctions)
+const { createTraffic } = require('./traffic');
+const JUNCTIONS = load('signals.json');
+const traffic = createTraffic(load('traffic.json'), JUNCTIONS);
+// optional: forward green-corridor requests to an authorised traffic-signal system
+const SIGNAL_API_URL = process.env.SIGNAL_API_URL || null;
+
+// completed trips survive restarts and resets (data/history.json)
+const HISTORY_FILE = path.join(DATA_DIR, 'history.json');
+let history = [];
+try { history = JSON.parse(fs.readFileSync(HISTORY_FILE, 'utf8')); } catch {}
+function saveHistory() { fs.writeFile(HISTORY_FILE, JSON.stringify(history, null, 1), () => {}); }
+
+// authorised dispatchers: set DISPATCH_PIN to require sign-in for control-room actions
+const DISPATCH_PIN = process.env.DISPATCH_PIN || null;
+const DEMO_PIN = '1080';
+const sessions = new Map();   // token -> dispatcher name
+function requireDispatcher(req) {
+  if (!DISPATCH_PIN) return 'demo';
+  const name = sessions.get(req.headers['x-dispatcher-token']);
+  if (!name) throw httpError(401, 'Dispatcher sign-in required');
+  return name;
+}
 function resetDb() {
   db = {
     stations: load('stations.json'),
@@ -46,7 +74,12 @@ function liteDispatch(d) {
     vehicle_type: d.vehicle.type,
     driver: db.vehicles.find((v) => v.id === d.vehicle.id)?.driver || null,
     incident: { type: d.incident.type, severity: d.incident.severity, address: d.incident.address || null, lat: d.incident.lat, lng: d.incident.lng },
-    hospital: d.hospital ? { name: d.hospital.name, lat: d.hospital.lat, lng: d.hospital.lng } : null,
+    hospital: d.hospital ? { id: d.hospital.id, name: d.hospital.name, lat: d.hospital.lat, lng: d.hospital.lng, phone: d.hospital.phone } : null,
+    hospital_status: d.hospitalAlert ? d.hospitalAlert.status : null,
+    corridor_scene: d.toScene.corridor,
+    corridor_hospital: d.toHospital ? d.toHospital.corridor : null,
+    traffic: { avoided: d.toScene.traffic.avoided.map((h) => h.name), saved_s: d.toScene.traffic.saved_s, delay_s: d.toScene.traffic.delay_s },
+    source: d.incident.source,
     status: 'en_route_scene',
     eta_s: d.toScene.eta_s,
     distance_m: d.toScene.distance_m,
@@ -54,6 +87,8 @@ function liteDispatch(d) {
     route_scene: d.toScene.geometry.coordinates,
     route_hospital: d.toHospital ? d.toHospital.geometry.coordinates : null,
     by: 'server',
+    trackingKey: crypto.randomBytes(6).toString('hex'),
+    run: runId,   // clients ignore dispatches left in Firebase by earlier runs (ids restart at D1)
     created_at: Date.now(),
     updated_at: Date.now(),
   };
@@ -99,6 +134,32 @@ async function getJSON(url, timeoutMs = 7000) {
   }
 }
 
+// GPS point -> short human address ("Near MI Road, C-Scheme"). Rounded to ~11 m so a
+// caller standing still is looked up once; Nominatim allows 1 request per second.
+const reverseCache = new Map();
+let nominatimQueue = Promise.resolve();
+function reverseGeocode(lat, lng) {
+  const key = `${lat.toFixed(4)},${lng.toFixed(4)}`;
+  if (reverseCache.has(key)) return reverseCache.get(key);
+  const job = nominatimQueue.then(async () => {
+    try {
+      const j = await getJSON(`${NOMINATIM}/reverse?format=json&zoom=18&addressdetails=1&lat=${lat.toFixed(5)}&lon=${lng.toFixed(5)}`);
+      const a = j.address || {};
+      const place = j.name && j.name !== a.road ? j.name : null;
+      const area = a.neighbourhood || a.suburb || a.quarter || a.city_district || a.residential;
+      const parts = [place, a.road, area].filter(Boolean).filter((x, i, arr) => arr.indexOf(x) === i);
+      return { short: parts.slice(0, 2).join(', ') || (a.city || a.town || a.village || null), full: j.display_name || null };
+    } catch {
+      reverseCache.delete(key);   // retry next time
+      return { short: null, full: null };
+    }
+  });
+  nominatimQueue = job.then(() => new Promise((r) => setTimeout(r, 1100)));
+  reverseCache.set(key, job);
+  if (reverseCache.size > 2000) reverseCache.delete(reverseCache.keys().next().value);
+  return job;
+}
+
 // Road ETA matrix: sources x destinations, seconds and metres
 async function table(sources, dests) {
   const coords = [...sources, ...dests].map(coord).join(';');
@@ -115,25 +176,85 @@ async function table(sources, dests) {
   }
 }
 
-// Full route geometry between two points
+// Raw OSRM routes (with alternatives) through optional via points
+async function osrmRoutes(points, alternatives) {
+  const j = await getJSON(`${OSRM}/route/v1/driving/${points.map(coord).join(';')}?overview=full&geometries=geojson${alternatives ? '&alternatives=3' : ''}`);
+  if (j.code !== 'Ok' || !j.routes.length) throw new Error(j.code);
+  return j.routes.map((r) => ({ geometry: r.geometry, base_eta_s: Math.round(r.duration), distance_m: Math.round(r.distance) }));
+}
+
+// Best route between two points, traffic-aware:
+//  1. ask OSRM for the normal route + alternatives
+//  2. add the delay of every congested spot each one passes through
+//  3. if the best still crosses heavy traffic, also try detours around that spot
+//  4. lowest (road time + traffic delay) wins; the plan records what was avoided
 async function route(a, b) {
   try {
-    const j = await getJSON(`${OSRM}/route/v1/driving/${coord(a)};${coord(b)}?overview=full&geometries=geojson`);
-    if (j.code !== 'Ok' || !j.routes.length) throw new Error(j.code);
-    const r = j.routes[0];
-    return { geometry: r.geometry, eta_s: Math.round(r.duration), distance_m: Math.round(r.distance), source: 'osrm' };
+    const score = (r) => { const t = traffic.routeDelay(r.geometry.coordinates); return { ...r, traffic: t, eta_s: r.base_eta_s + t.delay_s }; };
+    let options = (await osrmRoutes([a, b], true)).map(score);
+    const usual = options[0];   // what a normal sat-nav would pick
+    let best = [...options].sort((x, y) => x.eta_s - y.eta_s)[0];
+    const worst = best.traffic.hits.filter((h) => h.state === 'heavy').sort((x, y) => y.delay_s - x.delay_s)[0];
+    if (worst) {
+      const detours = await Promise.all(traffic.detourPoints(a, b, worst).map((w) => osrmRoutes([a, w, b], false).then((r) => score(r[0])).catch(() => null)));
+      options = [...options, ...detours.filter(Boolean)];
+      best = [...options].sort((x, y) => x.eta_s - y.eta_s)[0];
+    }
+    const avoided = usual.traffic.hits.filter((h) => !best.traffic.hits.some((k) => k.id === h.id));
+    return {
+      geometry: best.geometry, eta_s: best.eta_s, base_eta_s: best.base_eta_s, distance_m: best.distance_m, source: 'osrm',
+      traffic: {
+        delay_s: best.traffic.delay_s, hits: best.traffic.hits, avoided,
+        saved_s: Math.max(0, usual.eta_s - best.eta_s), options: options.length,
+      },
+      corridor: traffic.corridor(best.geometry.coordinates),
+    };
   } catch (e) {
     console.warn('[osrm route] fallback:', e.message);
     const m = haversine(a, b) * ROAD_FACTOR;
+    const geometry = { type: 'LineString', coordinates: [[a.lng, a.lat], [b.lng, b.lat]] };
     return {
-      geometry: { type: 'LineString', coordinates: [[a.lng, a.lat], [b.lng, b.lat]] },
-      eta_s: Math.round(m / FALLBACK_SPEED), distance_m: Math.round(m), source: 'fallback',
+      geometry, eta_s: Math.round(m / FALLBACK_SPEED), base_eta_s: Math.round(m / FALLBACK_SPEED), distance_m: Math.round(m), source: 'fallback',
+      traffic: { delay_s: 0, hits: [], avoided: [], saved_s: 0, options: 1 }, corridor: [],
     };
   }
 }
 
+// hospital as shown to dispatchers: contact + readiness (only trusted when the hospital is connected)
+const hospitalInfo = (h) => ({
+  id: h.id, name: h.name, lat: h.lat, lng: h.lng, speciality: h.speciality, free_beds: h.free_beds,
+  phone: h.phone, phone_note: h.phone_note, connected: !!h.connected,
+  readiness: h.connected ? { er_status: h.er_status, icu_free: h.icu_free, on_duty: h.on_duty, source: 'hospital feed (demo)' } : null,
+});
+
+// ranked suggestions for a location: units by road ETA, hospitals by suitability + ETA
+async function suggest({ lat, lng, type }) {
+  const rule = TYPES[type];
+  if (!rule) throw httpError(400, `Unknown incident type "${type}"`);
+  const scene = { lat, lng };
+  const pool = db.vehicles.filter((v) => v.type === rule.vehicle && v.status === 'available')
+    .sort((x, y) => haversine(x, scene) - haversine(y, scene)).slice(0, 5);
+  const t = pool.length ? await table(pool, [scene]) : { durations: [] };
+  const units = pool.map((v, i) => ({ vehicle_id: v.id, callsign: v.callsign, driver: v.driver, eta_s: Math.round(t.durations?.[i]?.[0] ?? haversine(v, scene) * ROAD_FACTOR / FALLBACK_SPEED) }))
+    .sort((x, y) => x.eta_s - y.eta_s);
+  let hospitals = [];
+  if (rule.speciality) {
+    const near = db.hospitals.filter((h) => h.free_beds > 0 && h.er_status !== 'diverting')
+      .sort((x, y) => haversine(scene, x) - haversine(scene, y)).slice(0, 6);
+    const ht = near.length ? await table([scene], near) : { durations: [[]] };
+    hospitals = near.map((h, j) => ({
+      ...hospitalInfo(h),
+      eta_s: Math.round(ht.durations?.[0]?.[j] ?? haversine(scene, h) * ROAD_FACTOR / FALLBACK_SPEED),
+      match: h.speciality.includes(rule.speciality),
+    }))
+      // speciality match first, then road time
+      .sort((x, y) => (y.match - x.match) || (x.eta_s - y.eta_s)).slice(0, 4);
+  }
+  return { type, vehicle_type: rule.vehicle, speciality: rule.speciality, units, hospitals };
+}
+
 // ---------- dispatch engine ----------
-async function dispatch({ lat, lng, type, severity, address }) {
+async function dispatch({ lat, lng, type, severity, address, vehicle_id, hospital_id, source = 'dispatcher', reporter = null }) {
   const rule = TYPES[type];
   if (!rule) throw httpError(400, `Unknown incident type "${type}"`);
   if (typeof lat !== 'number' || typeof lng !== 'number') throw httpError(400, 'lat and lng are required numbers');
@@ -160,8 +281,21 @@ async function dispatch({ lat, lng, type, severity, address }) {
     }))
     .sort((a, b) => a.eta_s - b.eta_s);
 
-  // 3. take the fastest unit that is still free (another request may have taken one meanwhile)
-  const pick = candidates.find((c) => db.vehicles.find((v) => v.id === c.vehicle_id).status === 'available');
+  // 3. take the fastest unit that is still free (another request may have taken one meanwhile),
+  //    or the unit the dispatcher chose by hand
+  let pick;
+  if (vehicle_id) {
+    const chosen = db.vehicles.find((v) => v.id === vehicle_id);
+    if (!chosen || chosen.type !== rule.vehicle) throw httpError(400, `Unit ${vehicle_id} cannot take a ${type} call`);
+    if (chosen.status !== 'available') throw httpError(409, `${chosen.callsign} is no longer available`);
+    pick = candidates.find((c) => c.vehicle_id === vehicle_id);
+    if (!pick) {
+      const one = await table([chosen], [scene]);
+      pick = { vehicle_id: chosen.id, callsign: chosen.callsign, straight_m: Math.round(haversine(chosen, scene)), road_m: Math.round(one.distances?.[0]?.[0] ?? 0), eta_s: Math.round(one.durations?.[0]?.[0] ?? 0) };
+      candidates.push(pick);
+    }
+    pick.manual = true;
+  } else pick = candidates.find((c) => db.vehicles.find((v) => v.id === c.vehicle_id).status === 'available');
   if (!pick) throw httpError(409, 'All candidate units were just assigned; try again');
   const vehicle = db.vehicles.find((v) => v.id === pick.vehicle_id);
   vehicle.status = 'dispatched';
@@ -179,26 +313,43 @@ async function dispatch({ lat, lng, type, severity, address }) {
         .map((h, j) => ({ hospital_id: h.id, name: h.name, free_beds: h.free_beds, eta_s: Math.round(ht.durations?.[0]?.[j] ?? Number.MAX_SAFE_INTEGER) }))
         .sort((a, b) => a.eta_s - b.eta_s || b.free_beds - a.free_beds);
       hospital = db.hospitals.find((h) => h.id === hospitalCandidates[0].hospital_id);
-      hospital.free_beds -= 1;
     }
+    if (hospital_id) {   // dispatcher's choice of hospital
+      const chosen = db.hospitals.find((h) => h.id === hospital_id);
+      if (!chosen) throw httpError(400, `Unknown hospital ${hospital_id}`);
+      if (!hospitalCandidates.some((c) => c.hospital_id === chosen.id)) {
+        const one = await table([scene], [chosen]);
+        hospitalCandidates.push({ hospital_id: chosen.id, name: chosen.name, free_beds: chosen.free_beds, eta_s: Math.round(one.durations?.[0]?.[0] ?? 0) });
+      }
+      hospitalCandidates = [...hospitalCandidates].sort((x, y) => (y.hospital_id === chosen.id) - (x.hospital_id === chosen.id));
+      hospital = chosen;
+    }
+    if (hospital) hospital.free_beds -= 1;
   }
 
   // 5. full routes
   const [toScene, hosp] = await Promise.all([route(vehicle, scene), hospital ? route(scene, hospital) : null]);
   toHospital = hosp;
 
-  const incident = { id: `I${db.seq}`, type, severity: sev, address: address || null, lat, lng, status: 'assigned', created_at: new Date().toISOString() };
+  const incident = { id: `I${db.seq}`, type, severity: sev, address: address || null, lat, lng, status: 'assigned', source, reporter, created_at: new Date().toISOString() };
   const d = {
     id: `D${db.seq++}`,
     incident,
-    vehicle: { id: vehicle.id, callsign: vehicle.callsign, type: vehicle.type, lat: vehicle.lat, lng: vehicle.lng },
-    hospital: hospital ? { id: hospital.id, name: hospital.name, lat: hospital.lat, lng: hospital.lng, free_beds: hospital.free_beds } : null,
+    vehicle: { id: vehicle.id, callsign: vehicle.callsign, type: vehicle.type, lat: vehicle.lat, lng: vehicle.lng, driver: vehicle.driver || null },
+    hospital: hospital ? { ...hospitalInfo(hospital), free_beds: hospital.free_beds } : null,
+    // hospital is told at once: what is coming, how bad, and when (step 6 of the workflow)
+    hospitalAlert: hospital ? { status: 'pre_alerted', at: Date.now(), note: null } : null,
+    manualUnit: !!pick.manual,
+    manualHospital: !!hospital_id,
+    timeline: [{ status: 'reported', at: Date.parse(incident.created_at), by: source }, { status: 'assigned', at: Date.now(), by: pick.manual ? 'dispatcher' : 'auto' }],
+    reroutes: [],
+    corridorLog: [],
     toScene,
     toHospital,
     candidates,
     hospitalCandidates,
     nearestByDistance: nearestByDistance.callsign,
-    fastestBeatNearest: nearestByDistance.vehicle_id !== pick.vehicle_id,
+    fastestBeatNearest: !pick.manual && nearestByDistance.vehicle_id !== pick.vehicle_id,
     routing: toScene.source === 'osrm' && t.source === 'osrm' ? 'osrm' : 'fallback',
     status: 'en_route_scene',
     created_at: incident.created_at,
@@ -208,19 +359,142 @@ async function dispatch({ lat, lng, type, severity, address }) {
   d.lite = liteDispatch(d);
   live.dispatches[d.id] = d.lite;
   broadcast({ type: 'dispatch', d: d.lite });
+  if (d.hospital) broadcast({ type: 'hospital_alert', hospital_id: d.hospital.id, dispatch_id: d.id });
+  if (d.toScene.corridor.length) corridorEvent(d, null, 'planned');
   return d;
 }
 
-function completeDispatch(id) {
+// status changes from the dashboard / driver app -> timeline (used for history)
+function recordStatus(d, status, by) {
+  if (!d || d.timeline.some((t) => t.status === status)) return;
+  d.timeline.push({ status, at: Date.now(), by: by || null });
+}
+
+function completeDispatch(id, by, sim = null) {
   const d = db.dispatches.find((x) => x.id === id);
   if (!d) throw httpError(404, 'Dispatch not found');
-  if (d.status === 'completed') return d;
+  if (d.status === 'completed' || d.status === 'cancelled') return d;
   const v = db.vehicles.find((x) => x.id === d.vehicle.id);
   const end = d.hospital || d.incident;          // unit ends at the hospital (or the scene)
   v.lat = end.lat; v.lng = end.lng; v.status = 'available';
   d.status = 'completed';
   d.incident.status = 'resolved';
+  recordStatus(d, 'completed', by);
+  if (d.hospital && d.hospitalAlert) d.hospitalAlert.status = 'patient_delivered';
+  // history: one compact record per finished trip (step 7)
+  const at = (s) => d.timeline.find((t) => t.status === s)?.at || null;
+  const start = at('assigned');
+  const rec = {
+    id: d.id, run: runId,
+    incident: { type: d.incident.type, severity: d.incident.severity, address: d.incident.address, lat: d.incident.lat, lng: d.incident.lng, source: d.incident.source },
+    unit: { id: d.vehicle.id, callsign: d.vehicle.callsign, type: d.vehicle.type, driver: d.vehicle.driver },
+    hospital: d.hospital ? { id: d.hospital.id, name: d.hospital.name } : null,
+    planned: { to_scene_s: d.toScene.eta_s, to_hospital_s: d.toHospital?.eta_s ?? null, distance_m: d.toScene.distance_m + (d.toHospital?.distance_m || 0) },
+    // simulated trips run faster than real time: the dashboard reports the real-world equivalent
+    actual: sim
+      ? { response_s: sim.response_s, total_s: sim.total_s, simulated: true }
+      : {
+        response_s: at('on_scene') && start ? Math.round((at('on_scene') - start) / 1000) : null,
+        total_s: start ? Math.round((Date.now() - start) / 1000) : null,
+        simulated: false,
+      },
+    traffic: { avoided: [...d.toScene.traffic.avoided, ...(d.toHospital?.traffic.avoided || [])].map((h) => h.name), reroutes: d.reroutes.length },
+    corridor: { junctions: d.toScene.corridor.length + (d.toHospital?.corridor.length || 0), greened: d.corridorLog.filter((c) => c.state === 'green').length },
+    hospital_ack: d.hospitalAlert?.ackAt ? 'acknowledged' : null,
+    timeline: d.timeline,
+    completed_at: new Date().toISOString(),
+  };
+  history.unshift(rec);
+  if (history.length > 500) history.length = 500;
+  saveHistory();
+  broadcast({ type: 'history', record: rec });
   return d;
+}
+
+// caller or dispatcher calls the emergency off: unit freed, hospital bed released, corridor ended
+function cancelDispatch(d, by, reason) {
+  if (d.status === 'completed' || d.status === 'cancelled') throw httpError(409, `Trip is already ${d.status}`);
+  const v = db.vehicles.find((x) => x.id === d.vehicle.id);
+  if (v) v.status = 'available';   // unit stays where it is and can take the next call
+  if (d.hospital) {
+    const h = db.hospitals.find((x) => x.id === d.hospital.id);
+    if (h) h.free_beds += 1;
+    if (d.hospitalAlert) d.hospitalAlert.status = 'cancelled';
+  }
+  d.status = 'cancelled';
+  d.incident.status = 'cancelled';
+  d.cancel = { by, reason: reason || null, at: Date.now() };
+  recordStatus(d, 'cancelled', by);
+  const patch = { status: 'cancelled', eta_s: 0, hospital_status: d.hospitalAlert ? 'cancelled' : null, cancelled_by: by, cancel_reason: reason || null, updated_at: Date.now() };
+  Object.assign(d.lite, patch);
+  live.dispatches[d.id] = { ...(live.dispatches[d.id] || d.lite), ...patch };
+  broadcast({ type: 'dispatch', d: live.dispatches[d.id] });
+  broadcast({ type: 'cancelled', dispatch_id: d.id, callsign: d.vehicle.callsign, hospital_id: d.hospital?.id || null, by, reason: reason || null });
+  corridorEvent(d, null, 'cancelled');
+  history.unshift({
+    id: d.id, run: runId, status: 'cancelled', cancel: d.cancel,
+    incident: { type: d.incident.type, severity: d.incident.severity, address: d.incident.address, lat: d.incident.lat, lng: d.incident.lng, source: d.incident.source },
+    unit: { id: d.vehicle.id, callsign: d.vehicle.callsign, type: d.vehicle.type, driver: d.vehicle.driver },
+    hospital: d.hospital ? { id: d.hospital.id, name: d.hospital.name } : null,
+    planned: { to_scene_s: d.toScene.eta_s, to_hospital_s: d.toHospital?.eta_s ?? null, distance_m: d.toScene.distance_m + (d.toHospital?.distance_m || 0) },
+    actual: { response_s: null, total_s: null, simulated: false },
+    traffic: { avoided: [], reroutes: d.reroutes.length },
+    corridor: { junctions: d.toScene.corridor.length + (d.toHospital?.corridor.length || 0), greened: d.corridorLog.filter((c) => c.state === 'green').length },
+    hospital_ack: null, timeline: d.timeline, completed_at: new Date().toISOString(),
+  });
+  saveHistory();
+  broadcast({ type: 'history', record: history[0] });
+  return d;
+}
+
+// ---------- green corridor ----------
+// state per junction: planned -> green (unit approaching, signal held green) -> cleared (unit passed)
+function corridorEvent(d, junction, state, extra = {}) {
+  const ev = {
+    dispatch_id: d.id, callsign: d.vehicle.callsign, vehicle_type: d.vehicle.type,
+    junction: junction ? { id: junction.id, name: junction.name, lat: junction.lat, lng: junction.lng } : null,
+    state, at: Date.now(), ...extra,
+  };
+  if (junction) d.corridorLog.push(ev);
+  broadcast({ type: 'corridor', ev });
+  // authorised traffic-signal system, if configured (otherwise everything above is the simulation)
+  if (SIGNAL_API_URL && junction) {
+    fetch(SIGNAL_API_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(ev), signal: AbortSignal.timeout(4000) })
+      .catch((e) => console.warn('[signal api]', e.message));
+  }
+  return ev;
+}
+
+// ---------- re-routing around new congestion ----------
+async function reroute(d, { lat, lng, phase }) {
+  const legKey = phase === 'hosp' ? 'toHospital' : 'toScene';
+  const leg = d[legKey];
+  if (!leg) throw httpError(400, 'No such leg');
+  const here = { lat, lng };
+  const target = phase === 'hosp' ? d.hospital : d.incident;
+  // one reroute per leg every 30 s at most, so a single jam doesn't cause a string of reroutes
+  const lastR = d.reroutes.filter((r) => r.phase === phase).pop();
+  if (lastR && Date.now() - lastR.at < 30000) return { rerouted: false, reason: 'just rerouted' };
+  const ahead = traffic.remainingFrom(leg.geometry.coordinates, [lng, lat]);
+  const jam = traffic.routeDelay(ahead);
+  if (!jam.hits.length) return { rerouted: false, reason: 'clear' };
+  const remaining_m = traffic.lengthOf(ahead);
+  const speed = leg.distance_m && leg.base_eta_s ? leg.distance_m / leg.base_eta_s : FALLBACK_SPEED;
+  const stayEta = Math.round(remaining_m / speed) + jam.delay_s;
+  const alt = await route(here, target);
+  const saved = stayEta - alt.eta_s;
+  if (alt.source !== 'osrm' || saved < 45) return { rerouted: false, reason: 'no faster road', ahead: jam.hits.map((h) => h.name), saved_s: saved };
+  const info = { at: Date.now(), phase, from: here, avoided: jam.hits.map((h) => h.name), saved_s: saved };
+  d.reroutes.push(info);
+  d[legKey] = { ...alt, rerouted: true };
+  const patch = phase === 'hosp'
+    ? { route_hospital: alt.geometry.coordinates, eta_hospital: alt.eta_s, corridor_hospital: alt.corridor }
+    : { route_scene: alt.geometry.coordinates, eta_s: alt.eta_s, distance_m: alt.distance_m, corridor_scene: alt.corridor };
+  Object.assign(d.lite, patch, { reroutes: d.reroutes.length, updated_at: Date.now() });
+  live.dispatches[d.id] = { ...(live.dispatches[d.id] || {}), ...patch, reroutes: d.reroutes.length };
+  broadcast({ type: 'dispatch', d: live.dispatches[d.id] });
+  broadcast({ type: 'reroute', dispatch_id: d.id, callsign: d.vehicle.callsign, ...info });
+  return { rerouted: true, leg: d[legKey], ...info };
 }
 
 // ---------- tiny HTTP framework ----------
@@ -239,7 +513,7 @@ function readBody(req) {
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
 function serveStatic(req, res) {
   let urlPath = decodeURIComponent(new URL(req.url, 'http://x').pathname);
-  if (urlPath === '/driver' || urlPath === '/track' || urlPath === '/classic') urlPath += '.html';   // pretty URLs
+  if (['/driver', '/track', '/classic', '/hospital', '/traffic', '/sos', '/history'].includes(urlPath)) urlPath += '.html';   // pretty URLs
   const file = path.normalize(path.join(PUBLIC_DIR, urlPath === '/' ? 'index.html' : urlPath));
   if (!file.startsWith(PUBLIC_DIR)) return send(res, 403, { error: 'Forbidden' });
   fs.readFile(file, (err, buf) => {
@@ -255,30 +529,162 @@ const server = http.createServer(async (req, res) => {
   const p = url.pathname;
   try {
     if (req.method === 'GET' && p === '/api/state') {
-      return send(res, 200, { stations: db.stations, vehicles: db.vehicles, hospitals: db.hospitals, dispatches: db.dispatches.filter((d) => d.status !== 'completed').length });
+      return send(res, 200, { stations: db.stations, areas: AREAS, vehicles: db.vehicles, hospitals: db.hospitals, dispatches: db.dispatches.filter((d) => d.status !== 'completed').length });
     }
     if (req.method === 'GET' && p === '/api/vehicles') {
       const { status, type } = Object.fromEntries(url.searchParams);
       return send(res, 200, db.vehicles.filter((v) => (!status || v.status === status) && (!type || v.type === type)));
     }
     if (req.method === 'GET' && p === '/api/hospitals') return send(res, 200, db.hospitals);
+    if (req.method === 'GET' && p === '/api/areas') return send(res, 200, AREAS);
     if (req.method === 'GET' && p === '/api/dispatches') {
       const active = url.searchParams.get('active') === 'true';
       return send(res, 200, db.dispatches.filter((d) => !active || d.status !== 'completed'));
     }
     if (req.method === 'POST' && p === '/api/dispatch') {
-      return send(res, 201, await dispatch(await readBody(req)));
+      const who = requireDispatcher(req);
+      const b = await readBody(req);
+      return send(res, 201, await dispatch({ ...b, source: 'dispatcher', reporter: who }));
+    }
+    // citizen app: report an emergency from a phone (no sign-in; auto-assigns the fastest unit)
+    if (req.method === 'POST' && p === '/api/sos') {
+      const b = await readBody(req);
+      const d = await dispatch({ lat: b.lat, lng: b.lng, type: b.type, severity: b.severity || 4, address: b.address, source: 'citizen', reporter: b.name ? String(b.name).slice(0, 60) : null });
+      return send(res, 201, { id: d.id, trackingKey: d.lite.trackingKey, callsign: d.vehicle.callsign, eta_s: d.toScene.eta_s, hospital: d.hospital?.name || null });
     }
     const m = p.match(/^\/api\/dispatches\/(D\d+)\/complete$/);
-    if (req.method === 'POST' && m) return send(res, 200, completeDispatch(m[1]));
+    if (req.method === 'POST' && m) { requireDispatcher(req); const b = await readBody(req);
+      const sim = Number(b.sim_speed) > 1 && Number.isFinite(b.response_s) && Number.isFinite(b.total_s) ? { response_s: Math.max(0, Math.round(b.response_s)), total_s: Math.max(0, Math.round(b.total_s)) } : null;
+      return send(res, 200, completeDispatch(m[1], 'dashboard', sim)); }
+    const cn = p.match(/^\/api\/dispatches\/(D\d+)\/cancel$/);
+    if (req.method === 'POST' && cn) {
+      const d = db.dispatches.find((x) => x.id === cn[1]);
+      if (!d) throw httpError(404, 'Dispatch not found');
+      const b = await readBody(req);
+      // the caller may cancel with their tracking key (until the unit arrives); otherwise a dispatcher
+      let by;
+      if (b.key && b.key === d.lite.trackingKey) {
+        if (d.status !== 'en_route_scene') throw httpError(409, 'The unit has already arrived: please speak to the crew');
+        by = 'caller';
+      } else by = `dispatcher ${requireDispatcher(req)}`;
+      cancelDispatch(d, by, b.reason ? String(b.reason).slice(0, 200) : null);
+      return send(res, 200, { ok: true, id: d.id, status: d.status, by });
+    }
+    const one = p.match(/^\/api\/dispatches\/(D\d+)$/);
+    if (req.method === 'GET' && one) {
+      const d = db.dispatches.find((x) => x.id === one[1]);
+      if (!d) throw httpError(404, 'Dispatch not found');
+      return send(res, 200, d);
+    }
+
+    // ----- dispatcher sign-in -----
+    if (req.method === 'POST' && p === '/api/login') {
+      const b = await readBody(req);
+      const name = String(b.name || '').trim().slice(0, 40);
+      if (!name) throw httpError(400, 'Enter your name');
+      if (String(b.pin || '') !== (DISPATCH_PIN || DEMO_PIN)) throw httpError(401, 'Wrong PIN');
+      const token = crypto.randomBytes(16).toString('hex');
+      sessions.set(token, name);
+      return send(res, 200, { token, name, enforced: !!DISPATCH_PIN });
+    }
+    if (req.method === 'GET' && p === '/api/login') {
+      return send(res, 200, { name: sessions.get(req.headers['x-dispatcher-token']) || null, enforced: !!DISPATCH_PIN, demoPin: DISPATCH_PIN ? null : DEMO_PIN });
+    }
+
+    // ----- suggestions: best units + suitable hospitals for a location -----
+    if (req.method === 'GET' && p === '/api/suggest') {
+      const lat = +url.searchParams.get('lat'), lng = +url.searchParams.get('lng');
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) throw httpError(400, 'lat and lng required');
+      return send(res, 200, await suggest({ lat, lng, type: url.searchParams.get('type') || 'medical' }));
+    }
+
+    // ----- hospital coordination -----
+    const hin = p.match(/^\/api\/hospitals\/(H\d+)\/incoming$/);
+    if (req.method === 'GET' && hin) {
+      const h = db.hospitals.find((x) => x.id === hin[1]);
+      if (!h) throw httpError(404, 'Hospital not found');
+      const incoming = db.dispatches.filter((d) => d.hospital?.id === h.id).map((d) => ({
+        id: d.id, status: d.status, callsign: d.vehicle.callsign, driver: d.vehicle.driver,
+        incident: d.incident, alert: d.hospitalAlert, eta_hospital_s: d.toHospital?.eta_s ?? null, eta_scene_s: d.toScene.eta_s,
+        created_at: d.created_at, timeline: d.timeline,
+      })).reverse();
+      return send(res, 200, { hospital: { ...hospitalInfo(h), er_status: h.er_status, icu_free: h.icu_free, on_duty: h.on_duty }, incoming });
+    }
+    const hack = p.match(/^\/api\/hospitals\/(H\d+)\/(ack|readiness)$/);
+    if (req.method === 'POST' && hack) {
+      const h = db.hospitals.find((x) => x.id === hack[1]);
+      if (!h) throw httpError(404, 'Hospital not found');
+      const b = await readBody(req);
+      if (hack[2] === 'readiness') {   // the hospital updates its own status
+        if (['open', 'busy', 'diverting', 'full'].includes(b.er_status)) h.er_status = b.er_status;
+        if (Number.isInteger(b.free_beds) && b.free_beds >= 0) h.free_beds = b.free_beds;
+        if (Number.isInteger(b.icu_free) && b.icu_free >= 0) h.icu_free = b.icu_free;
+        h.connected = true;
+        broadcast({ type: 'hospital', hospital: hospitalInfo(h) });
+        return send(res, 200, hospitalInfo(h));
+      }
+      const d = db.dispatches.find((x) => x.id === b.dispatch_id && x.hospital?.id === h.id);
+      if (!d) throw httpError(404, 'No such patient incoming');
+      const status = ['acknowledged', 'ready', 'diverting'].includes(b.status) ? b.status : 'acknowledged';
+      d.hospitalAlert = { ...d.hospitalAlert, status, note: b.note ? String(b.note).slice(0, 200) : d.hospitalAlert?.note || null, ackAt: d.hospitalAlert?.ackAt || Date.now(), updatedAt: Date.now() };
+      d.lite.hospital_status = status;
+      live.dispatches[d.id] = { ...(live.dispatches[d.id] || d.lite), hospital_status: status, hospital_note: d.hospitalAlert.note };
+      broadcast({ type: 'dispatch', d: live.dispatches[d.id] });
+      broadcast({ type: 'hospital_ack', hospital_id: h.id, hospital: h.name, dispatch_id: d.id, callsign: d.vehicle.callsign, status, note: d.hospitalAlert.note });
+      return send(res, 200, { ok: true, alert: d.hospitalAlert });
+    }
+
+    // ----- traffic intelligence + green corridor -----
+    if (req.method === 'GET' && p === '/api/traffic') {
+      return send(res, 200, { model: 'simulated (time of day + reported jams)', rush: +traffic.rush().toFixed(2), spots: traffic.levels(), junctions: JUNCTIONS, signalSystem: SIGNAL_API_URL ? 'connected' : 'simulated' });
+    }
+    if (req.method === 'POST' && p === '/api/traffic/jam') {
+      const b = await readBody(req);
+      if (typeof b.lat !== 'number' || typeof b.lng !== 'number') throw httpError(400, 'lat and lng required');
+      const j = traffic.addJam(b);
+      broadcast({ type: 'traffic', jam: j });
+      return send(res, 201, j);
+    }
+    if (req.method === 'POST' && p === '/api/traffic/clear') { traffic.clearJams(); broadcast({ type: 'traffic' }); return send(res, 200, { ok: true }); }
+    const rr = p.match(/^\/api\/dispatches\/(D\d+)\/reroute$/);
+    if (req.method === 'POST' && rr) {
+      const d = db.dispatches.find((x) => x.id === rr[1]);
+      if (!d || d.status === 'completed' || d.status === 'cancelled') throw httpError(404, 'No active dispatch');
+      const b = await readBody(req);
+      if (d.rerouting) return send(res, 200, { rerouted: false, reason: 'busy' });   // one check at a time per trip
+      d.rerouting = true;
+      try { return send(res, 200, await reroute(d, b)); } finally { d.rerouting = false; }
+    }
+    const cr = p.match(/^\/api\/corridor\/(D\d+)$/);
+    if (req.method === 'POST' && cr) {
+      const d = db.dispatches.find((x) => x.id === cr[1]);
+      if (!d) throw httpError(404, 'Dispatch not found');
+      const b = await readBody(req);
+      const j = JUNCTIONS.find((x) => x.id === b.junction_id);
+      if (!j || !['green', 'cleared'].includes(b.state)) throw httpError(400, 'junction_id and state (green|cleared) required');
+      // road users within ~300 m get an "emergency vehicle approaching" alert (simulated count)
+      const notified = b.state === 'green' ? 20 + Math.floor(Math.random() * 60) : 0;
+      return send(res, 200, corridorEvent(d, j, b.state, { eta_s: b.eta_s ?? null, notified, system: SIGNAL_API_URL ? 'signal-api' : 'simulated' }));
+    }
+
+    // ----- history of completed trips -----
+    if (req.method === 'GET' && p === '/api/history') return send(res, 200, history.slice(0, Math.min(200, +url.searchParams.get('limit') || 50)));
     if (req.method === 'GET' && p === '/api/geocode') {
       const q = (url.searchParams.get('q') || '').trim();
       if (q.length < 3) return send(res, 200, { results: [] });
-      // bounded to the demo city (Bengaluru); 1 req/s policy respected by the cache + user typing pace
-      const j = await getJSON(`${NOMINATIM}/search?format=json&limit=5&bounded=1&viewbox=77.45,13.10,77.80,12.85&q=${encodeURIComponent(q)}`);
-      return send(res, 200, { results: j.map((r) => ({ name: r.display_name, lat: +r.lat, lng: +r.lon })) });
+      // bounded to the demo city (Jaipur); 1 req/s policy respected by the cache + user typing pace
+      // known Jaipur areas first (instant, works even if Nominatim is down), then street-level matches
+      const local = areaMatches(q).map((a) => ({ name: `${a.name}, Jaipur`, lat: a.lat, lng: a.lng, area: true }));
+      let osm = [];
+      try { osm = (await getJSON(`${NOMINATIM}/search?format=json&limit=5&bounded=1&viewbox=75.65,27.05,75.95,26.74&q=${encodeURIComponent(q)}`)).map((r) => ({ name: r.display_name, lat: +r.lat, lng: +r.lon })); } catch (e) { if (!local.length) throw e; }
+      return send(res, 200, { results: [...local, ...osm].slice(0, 7) });
     }
-    if (req.method === 'POST' && p === '/api/reset') { resetDb(); broadcast({ type: 'reset' }); return send(res, 200, { ok: true }); }
+    if (req.method === 'GET' && p === '/api/reverse') {
+      const lat = +url.searchParams.get('lat'), lng = +url.searchParams.get('lng');
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) throw httpError(400, 'lat and lng required');
+      return send(res, 200, await reverseGeocode(lat, lng));
+    }
+    if (req.method === 'POST' && p === '/api/reset') { requireDispatcher(req); traffic.clearJams(); resetDb(); broadcast({ type: 'reset' }); return send(res, 200, { ok: true }); }
 
     // ----- realtime / live tracking -----
     if (req.method === 'GET' && p === '/api/config') return send(res, 200, { publicUrl: process.env.PUBLIC_URL || null, runId });
@@ -292,9 +698,26 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && p === '/api/rt/location') {
       const b = await readBody(req);
       const v = db.vehicles.find((x) => x.id === b.vehicle_id);
-      if (!v || typeof b.lat !== 'number' || typeof b.lng !== 'number') throw httpError(400, 'vehicle_id, lat, lng required');
-      const l = { lat: b.lat, lng: b.lng, heading: b.heading ?? null, speed: b.speed ?? null, accuracy: b.accuracy ?? null, source: b.source || 'gps', ts: b.ts || Date.now() };
-      if (l.source === 'gps' && v.status === 'available') { v.lat = l.lat; v.lng = l.lng; }   // real position used for next dispatch
+      if (!v) throw httpError(400, 'valid vehicle_id required');
+      const prev = live.vehicles[v.id];
+      const lat = typeof b.latitude === 'number' ? b.latitude : (typeof b.lat === 'number' ? b.lat : prev?.latitude);
+      const lng = typeof b.longitude === 'number' ? b.longitude : (typeof b.lng === 'number' ? b.lng : prev?.longitude);
+      if (typeof lat !== 'number' || typeof lng !== 'number') throw httpError(400, 'latitude and longitude required');
+      const ts = typeof b.timestamp === 'number' ? b.timestamp : (typeof b.ts === 'number' ? b.ts : Date.now());
+      if (prev && typeof prev.timestamp === 'number' && ts < prev.timestamp) {
+        return send(res, 200, { ok: true, stale: true });
+      }
+      const l = {
+        latitude: lat,
+        longitude: lng,
+        heading: b.heading ?? null,
+        speed: b.speed ?? null,
+        accuracy: b.accuracy ?? null,
+        timestamp: ts,
+        status: b.status || 'online',
+        source: b.source || 'gps',
+      };
+      if (l.source === 'gps' && v.status === 'available') { v.lat = l.latitude; v.lng = l.longitude; }   // real position used for next dispatch
       if (!b.quiet) { live.vehicles[v.id] = l; broadcast({ type: 'location', vehicle_id: v.id, live: l }); }
       return send(res, 200, { ok: true });
     }
@@ -302,13 +725,15 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && rd) {
       const b = await readBody(req);
       const quiet = b.quiet; delete b.quiet;
+      // a cancelled trip ignores late updates from the dashboard or driver app
+      if (db.dispatches.find((x) => x.id === rd[1])?.status === 'cancelled') return send(res, 200, { ok: true, cancelled: true });
       const cur = live.dispatches[rd[1]] || {};
       const merged = { ...cur, ...b, id: rd[1] };
       if (!quiet) { live.dispatches[rd[1]] = merged; broadcast({ type: 'dispatch', d: merged }); }
       const full = db.dispatches.find((x) => x.id === rd[1]);
       if (full && b.status) {
-        if (b.status === 'completed') completeDispatch(rd[1]);
-        else full.status = b.status;
+        if (b.status === 'completed') { if (b.by !== 'dashboard') completeDispatch(rd[1], b.by); }   // the dashboard completes via /complete with trip times
+        else { full.status = b.status; recordStatus(full, b.status, b.by); }
       }
       return send(res, 200, { ok: true });
     }

@@ -1,0 +1,54 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "users": {
+      "$uid": {
+        ".read": "auth != null && auth.uid == $uid",
+        ".write": "auth != null && auth.uid == $uid",
+        "role": {
+          ".validate": "newData.isString() && (newData.val() == 'user' || newData.val() == 'driver' || newData.val() == 'dispatcher')"
+        },
+        "trackDispatch": {
+          ".validate": "newData.isString()"
+        },
+        "trackKey": {
+          ".validate": "newData.isString()"
+        },
+        "assignedVehicle": {
+          ".validate": "newData.isString()"
+        }
+      }
+    },
+    "vehicles": {
+      ".read": "auth != null && root.child('users').child(auth.uid).child('role').val() == 'dispatcher'",
+      "$vehicleId": {
+        "assignedDriverUid": {
+          ".read": "auth != null",
+          ".write": "auth != null && ((!data.exists() && newData.val() == auth.uid) || (data.val() == auth.uid && (!newData.exists() || newData.val() == auth.uid)) || (newData.val() == auth.uid && root.child('vehicles').child($vehicleId).child('location/status').val() == 'offline'))"
+        },
+        "activeDispatchId": {
+          ".read": "auth != null && (root.child('vehicles').child($vehicleId).child('assignedDriverUid').val() == auth.uid || root.child('users').child(auth.uid).child('role').val() == 'dispatcher')",
+          ".write": "auth != null && root.child('users').child(auth.uid).child('role').val() == 'dispatcher'"
+        },
+        "location": {
+          ".read": "auth != null && (root.child('vehicles').child($vehicleId).child('assignedDriverUid').val() == auth.uid || root.child('users').child(auth.uid).child('role').val() == 'dispatcher' || (root.child('users').child(auth.uid).child('trackDispatch').exists() && root.child('dispatches').child(root.child('users').child(auth.uid).child('trackDispatch').val()).child('vehicle_id').val() == $vehicleId && root.child('users').child(auth.uid).child('trackKey').val() == root.child('dispatches').child(root.child('users').child(auth.uid).child('trackDispatch').val()).child('trackingKey').val()))",
+          ".write": "auth != null && root.child('vehicles').child($vehicleId).child('assignedDriverUid').val() == auth.uid",
+          ".validate": "newData.hasChildren(['latitude', 'longitude', 'timestamp', 'status']) && newData.child('latitude').isNumber() && newData.child('latitude').val() >= -90 && newData.child('latitude').val() <= 90 && newData.child('longitude').isNumber() && newData.child('longitude').val() >= -180 && newData.child('longitude').val() <= 180 && newData.child('timestamp').isNumber() && newData.child('status').isString() && (!newData.child('heading').exists() || (newData.child('heading').isNumber() && newData.child('heading').val() >= 0 && newData.child('heading').val() <= 360)) && (!newData.child('speed').exists() || newData.child('speed').isNumber()) && (!newData.child('accuracy').exists() || newData.child('accuracy').isNumber())"
+        }
+      }
+    },
+    "dispatches": {
+      ".read": "auth != null && root.child('users').child(auth.uid).child('role').val() == 'dispatcher'",
+      "$dispatchId": {
+        ".read": "auth != null && (root.child('users').child(auth.uid).child('role').val() == 'dispatcher' || data.child('dispatcherUid').val() == auth.uid || root.child('vehicles').child(data.child('vehicle_id').val()).child('assignedDriverUid').val() == auth.uid || (root.child('users').child(auth.uid).child('trackDispatch').val() == $dispatchId && root.child('users').child(auth.uid).child('trackKey').val() == data.child('trackingKey').val()))",
+        ".write": "auth != null && ((!data.exists() && root.child('users').child(auth.uid).child('role').val() == 'dispatcher') || data.child('dispatcherUid').val() == auth.uid || root.child('vehicles').child(data.child('vehicle_id').val()).child('assignedDriverUid').val() == auth.uid)",
+        ".validate": "newData.hasChildren(['id', 'vehicle_id', 'status'])",
+        "caller": {
+          ".write": "auth != null && root.child('users').child(auth.uid).child('trackDispatch').val() == $dispatchId && root.child('users').child(auth.uid).child('trackKey').val() == root.child('dispatches').child($dispatchId).child('trackingKey').val()",
+          ".validate": "newData.hasChildren(['lat', 'lng', 'ts']) && newData.child('lat').isNumber() && newData.child('lng').isNumber() && newData.child('ts').isNumber()"
+        }
+      }
+    }
+  }
+}
