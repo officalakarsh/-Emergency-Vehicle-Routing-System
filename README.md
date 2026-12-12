@@ -1,5 +1,9 @@
 # Emergency Vehicle Routing System (EVRS)
 
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/officalakarsh/-Emergency-Vehicle-Routing-System)
+
+Runs anywhere Node 18+ runs: `node server.js` (port `PORT`, default 3000). It needs a Node host (Render, Railway, Fly.io, a VPS); static hosts like Netlify or GitHub Pages can't run the API and live tracking.
+
 Click the map to report an emergency. EVRS takes the 5 nearest free units, asks a routing engine (OSRM) for the **real road travel time** of each, dispatches the fastest one, picks the best hospital (free beds + needed speciality + lowest ETA), and animates the unit to the scene and then to the hospital.
 
 ## Run it

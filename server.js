@@ -687,7 +687,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && p === '/api/reset') { requireDispatcher(req); traffic.clearJams(); resetDb(); broadcast({ type: 'reset' }); return send(res, 200, { ok: true }); }
 
     // ----- realtime / live tracking -----
-    if (req.method === 'GET' && p === '/api/config') return send(res, 200, { publicUrl: process.env.PUBLIC_URL || null, runId });
+    if (req.method === 'GET' && p === '/api/config') return send(res, 200, { publicUrl: process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || null, runId });
     if (req.method === 'GET' && p === '/api/rt/stream') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
       res.write(`data: ${JSON.stringify({ type: 'snapshot', vehicles: live.vehicles, dispatches: live.dispatches })}\n\n`);

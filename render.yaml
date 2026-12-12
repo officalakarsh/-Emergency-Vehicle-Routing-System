@@ -1,0 +1,17 @@
+# One-click deploy on Render (https://render.com): New → Blueprint → pick this repo.
+# The server has no npm dependencies; Render's free plan sleeps after ~15 min idle.
+services:
+  - type: web
+    name: evrs-jaipur
+    runtime: node
+    plan: free
+    buildCommand: npm install --omit=dev
+    startCommand: node server.js
+    healthCheckPath: /api/config
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      # PIN dispatchers type to sign in. Render asks for it when you create the service.
+      # Leave it out and the public demo PIN (1080) is shown on the sign-in card.
+      - key: DISPATCH_PIN
+        sync: false
