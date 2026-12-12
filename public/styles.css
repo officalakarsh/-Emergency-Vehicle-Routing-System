@@ -176,3 +176,34 @@ tr.win td:first-child { box-shadow: inset 3px 0 0 var(--green); }
 .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .trk-url { font-size: 11px; color: var(--muted); word-break: break-all; margin-top: 6px; font-family: 'JetBrains Mono', monospace; }
 a.link { text-decoration: none; }
+
+/* ---------- caller GPS ---------- */
+.results { right: 96px; }
+#locBtn.busy { color: var(--blue); border-color: var(--blue); animation: spin .9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.caller-dot { width: 16px; height: 16px; border-radius: 50%; background: var(--blue); border: 2.5px solid #fff; box-shadow: 0 0 0 6px rgba(77, 163, 255, .3); }
+.caller-dot.stale { background: var(--muted); box-shadow: none; }
+.caller-row { margin-top: 8px; font-size: 12px; color: var(--blue); }
+.caller-row:empty { display: none; }
+
+/* ---------- human GPS ---------- */
+.pin-place { color: var(--text); font-weight: 600; }
+.pin-acc { font-size: 12px; color: var(--muted); }
+.pin-acc.good { color: var(--green); } .pin-acc.rough { color: var(--amber); } .pin-acc.poor { color: var(--red-2); }
+.pin-hint { font-size: 12px; color: var(--amber); margin-top: 2px; }
+#gpsBox:empty { display: none; }
+.gps-help, .gps-ask, .gps-note { margin-top: 10px; border-radius: 10px; padding: 11px 13px; font-size: 12.5px; line-height: 1.5; background: var(--bg); border: 1px solid var(--line); }
+.gps-help { border-color: var(--amber); }
+.gps-help b, .gps-ask b { display: block; margin-bottom: 4px; }
+.gps-help ol { padding-left: 18px; color: var(--muted); }
+.gps-ask p, .gps-note { color: var(--muted); } .gps-note b { color: var(--text); }
+.gps-help-acts { display: flex; gap: 8px; margin-top: 10px; }
+.gps-help-acts button { padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line); font-size: 12px; }
+.gps-help-acts button.primary, .gps-help [data-gps="retry"] { background: var(--blue); border-color: var(--blue); color: #fff; }
+
+/* ---------- Jaipur areas + icon stacking ---------- */
+.area-sel { width: 100%; margin-top: 8px; height: 36px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: inherit; font: inherit; font-size: 12.5px; cursor: pointer; }
+.area-lbl { pointer-events: none; }
+.area-lbl span { display: block; transform: translate(-50%, -50%); white-space: nowrap; font-size: 10.5px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #9aa6bd; text-shadow: 0 0 3px #0b0f17, 0 0 6px #0b0f17; opacity: .8; }
+.mk-h { position: relative; }
+.mk-h::after { content: ''; position: absolute; left: 50%; top: 100%; width: 2px; height: 8px; margin-left: -1px; background: #fff; opacity: .7; }

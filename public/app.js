@@ -1,6 +1,7 @@
 // EVRS front end: Leaflet map, dispatch form, live route animation, live GPS tracking.
 import { initRealtime } from './rt.js';
 import { addBaseMap } from './map-base.js';
+import { getCurrentLocation, gpsHelp, helpCardHtml, permissionState, placeName, accuracyInfo, agoWords, distanceWords, distanceKm, CITY } from './geo.js';
 
 (async () => {
   const $ = (s) => document.querySelector(s);
@@ -8,18 +9,20 @@ import { addBaseMap } from './map-base.js';
   const ICON = { ambulance: '🚑', fire: '🚒', police: '🚓' };
   const TYPE_LABEL = { cardiac: 'Cardiac', trauma: 'Trauma', accident: 'Accident', medical: 'Medical', burns: 'Burns', fire: 'Fire', crime: 'Crime' };
   const SCENARIOS = [
-    { lat: 12.9600, lng: 77.6200, type: 'cardiac', sev: 5, address: 'Ejipura Main Road' },
-    { lat: 12.9170, lng: 77.6230, type: 'accident', sev: 4, address: 'Silk Board Junction' },
-    { lat: 13.0285, lng: 77.5410, type: 'fire', sev: 4, address: 'Yeshwanthpur Industrial Area' },
+    { lat: 26.8966, lng: 75.8271, type: 'cardiac', sev: 5, address: 'Raja Park, Govind Marg' },
+    { lat: 26.9020, lng: 75.7736, type: 'accident', sev: 4, address: 'Ajmer Road, Sodala' },
+    { lat: 26.9200, lng: 75.8262, type: 'fire', sev: 4, address: 'Johari Bazaar, Walled City' },
+    { lat: 26.8228, lng: 75.8530, type: 'accident', sev: 4, address: 'Jagatpura Road, near Jagatpura Phatak' },
+    { lat: 26.7768, lng: 75.8495, type: 'fire', sev: 5, address: 'Sitapura Industrial Area (RIICO)' },
   ];
 
-  const state = { type: 'cardiac', sev: 4, pin: null, vehicles: {}, hospitals: {}, dispatches: {}, history: [] };
+  const state = { type: 'cardiac', sev: 4, pin: null, vehicles: {}, hospitals: {}, stations: [], areas: [], dispatches: {}, history: [] };
 
   // ---------------- map ----------------
-  const map = L.map('map', { zoomControl: false }).setView([12.965, 77.605], 12.5);
+  const map = L.map('map', { zoomControl: false }).setView([26.893, 75.795], 12.3);
   L.control.zoom({ position: 'bottomright' }).addTo(map);
   addBaseMap(map);
-  const rt = await initRealtime();
+  const rt = await initRealtime({ role: 'dispatcher' });
   const cfg = await fetch('/api/config').then((r) => r.json()).catch(() => ({}));
   const publicBase = cfg.publicUrl || location.origin;
   $('#rtMode').textContent = rt.mode === 'firebase' ? 'Firebase' : 'Local';
@@ -30,7 +33,7 @@ import { addBaseMap } from './map-base.js';
     html: `<div class="mk ${v.type} ${v.status !== 'available' && !moving ? 'busy' : ''} ${moving ? 'moving' : ''} ${gps ? 'gps' : ''}" style="width:30px;height:30px">${ICON[v.type]}</div>`,
   });
   const gpsFresh = (rec) => rec && rec.gpsTs && Date.now() - rec.gpsTs < 20000;
-  const hospitalIcon = (h) => L.divIcon({ className: '', iconSize: [28, 28], iconAnchor: [14, 14], html: `<div class="mk-h ${h.free_beds <= 0 ? 'full' : ''}">H</div>` });
+  const hospitalIcon = (h) => L.divIcon({ className: '', iconSize: [28, 28], iconAnchor: [14, 36], popupAnchor: [0, -34], html: `<div class="mk-h ${h.free_beds <= 0 ? 'full' : ''}">H</div>` });
   const stationIcon = L.divIcon({ className: '', iconSize: [12, 12], iconAnchor: [6, 6], html: '<div class="mk-s"></div>' });
   const incidentIcon = (resolved) => L.divIcon({ className: '', iconSize: [22, 22], iconAnchor: [11, 11], html: `<div class="incident-pin ${resolved ? 'resolved' : ''}"></div>` });
 
@@ -46,15 +49,38 @@ import { addBaseMap } from './map-base.js';
 
   function updateHospital(h) {
     const popup = `<b>${h.name}</b><br>Free beds: <b>${h.free_beds}</b><br><span style="color:#8a97ad">${h.speciality.join(' · ')}</span>`;
-    if (!state.hospitals[h.id]) state.hospitals[h.id] = { marker: L.marker([h.lat, h.lng], { icon: hospitalIcon(h) }).addTo(map) };
+    if (!state.hospitals[h.id]) state.hospitals[h.id] = { marker: L.marker([h.lat, h.lng], { icon: hospitalIcon(h), zIndexOffset: 600, title: h.name }).addTo(map) };
     state.hospitals[h.id].data = h;
     state.hospitals[h.id].marker.setIcon(hospitalIcon(h)).bindPopup(popup);
   }
 
+  const areaLayer = L.layerGroup();
+  const syncAreaLabels = () => { if (map.getZoom() >= 12) areaLayer.addTo(map); else areaLayer.remove(); };
+  map.on('zoomend', syncAreaLabels); syncAreaLabels();
+  function stationPopup(st) {
+    const units = Object.values(state.vehicles).map((r) => r.data).filter((v) => v.station === st.id);
+    return `<b>${escapeHtml(st.name)}</b><br><span style="color:#8a97ad">${st.type} station</span>${units.map((v) => `<br>${escapeHtml(v.callsign)} <span style="color:#8a97ad">${v.status === 'available' ? 'ready' : v.status}</span>`).join('')}`;
+  }
+  function fillAreas() {
+    const sel = $('#areaSel'); if (!sel || !state.areas.length) return;
+    const zones = [...new Set(state.areas.map((a) => a.zone))];
+    sel.innerHTML = '<option value="">Jump to an area of Jaipur…</option>' + zones.map((z) => `<optgroup label="${escapeHtml(z)}">${state.areas.filter((a) => a.zone === z).map((a) => `<option value="${a.id}">${escapeHtml(a.name)}</option>`).join('')}</optgroup>`).join('');
+  }
+  $('#areaSel')?.addEventListener('change', (ev) => {
+    const a = state.areas.find((x) => x.id === ev.target.value); if (!a) return;
+    setPin(a.lat, a.lng, `${a.name}, Jaipur`);
+    map.flyTo([a.lat, a.lng], 15);
+    ev.target.value = '';
+  });
+
   async function refreshState(first = false) {
     const s = await api('/api/state');
     if (first) {
-      s.stations.forEach((st) => L.marker([st.lat, st.lng], { icon: stationIcon, zIndexOffset: -500 }).bindPopup(`<b>${st.name}</b><br><span style="color:#8a97ad">${st.type} station</span>`).addTo(map));
+      state.stations = s.stations; state.areas = s.areas || [];
+      s.stations.forEach((st) => L.marker([st.lat, st.lng], { icon: stationIcon, zIndexOffset: -500, title: st.name }).bindPopup(() => stationPopup(st)).addTo(map));
+      // Jaipur sub-areas: quiet labels on the map + the jump list
+      state.areas.forEach((a) => L.marker([a.lat, a.lng], { icon: L.divIcon({ className: 'area-lbl', iconSize: null, html: `<span>${escapeHtml(a.name.replace(/ \(.*\)$/, ''))}</span>` }), interactive: false, keyboard: false, zIndexOffset: -1000 }).addTo(areaLayer));
+      fillAreas();
     }
     s.hospitals.forEach(updateHospital);
     s.vehicles.forEach((v) => {
@@ -63,7 +89,8 @@ import { addBaseMap } from './map-base.js';
       rec.data = v;
       if (!rec.moving && !gpsFresh(rec)) rec.marker.setLatLng([v.lat, v.lng]).setIcon(vehicleIcon(v));
       else if (!rec.moving) rec.marker.setIcon(vehicleIcon(v, false, true));
-      rec.marker.bindPopup(`<b>${v.callsign}</b><br>${v.type} · <b>${v.status}</b>`);
+      const base = state.stations.find((x) => x.id === v.station);
+      rec.marker.bindPopup(`<b>${v.callsign}</b><br>${v.type} · <b>${v.status}</b>${v.driver ? `<br>${escapeHtml(v.driver)}` : ''}${base ? `<br><span style="color:#8a97ad">Based at ${escapeHtml(base.name)}</span>` : ''}`);
     });
     renderKpis();
   }
@@ -80,12 +107,28 @@ import { addBaseMap } from './map-base.js';
   }
 
   // ---------------- form ----------------
-  function setPin(lat, lng, address) {
-    state.pin = { lat, lng, address: address || null };
+  let pinSeq = 0, pinCircle = null;
+  // accuracy: metres (from GPS), or null for a pin placed by hand / search
+  function setPin(lat, lng, address, accuracy = null) {
+    const seq = ++pinSeq;
+    state.pin = { lat, lng, address: address || null, accuracy, lookingUp: !address };
     if (pinMarker) pinMarker.setLatLng([lat, lng]); else pinMarker = L.marker([lat, lng], { icon: incidentIcon(false), zIndexOffset: 900 }).addTo(map);
-    $('#pinInfo').classList.remove('muted');
-    $('#pinInfo').innerHTML = `${address ? escapeHtml(address) + '<br>' : ''}<b>${lat.toFixed(5)}, ${lng.toFixed(5)}</b>`;
+    if (pinCircle) { map.removeLayer(pinCircle); pinCircle = null; }
+    if (accuracy) pinCircle = L.circle([lat, lng], { radius: Math.min(accuracy, 3000), color: '#ff4d5e', weight: 1, dashArray: '4 4', fillOpacity: 0.08 }).addTo(map);
+    renderPinInfo();
     $('#dispatchBtn').disabled = false;
+    if (!address) placeName(lat, lng).then((name) => {   // street name instead of raw coordinates
+      if (seq !== pinSeq || !state.pin) return;
+      state.pin.address = name; state.pin.lookingUp = false; renderPinInfo();
+    });
+  }
+  function renderPinInfo() {
+    const p = state.pin, el = $('#pinInfo');
+    const acc = p.accuracy != null ? accuracyInfo(p.accuracy) : null;
+    el.classList.remove('muted');
+    el.innerHTML = `<div class="pin-place">${p.address ? `📍 Near ${escapeHtml(p.address)}` : p.lookingUp ? 'Finding the street name…' : '📍 Dropped pin'}</div>
+      <div class="pin-acc ${acc ? acc.level : ''}">${acc ? `${acc.label} · from GPS` : 'Placed on the map'}</div>
+      ${acc?.hint ? `<div class="pin-hint">${acc.hint}</div>` : ''}`;
   }
   map.on('click', (e) => setPin(e.latlng.lat, e.latlng.lng));
 
@@ -115,6 +158,39 @@ import { addBaseMap } from './map-base.js';
     } catch (e) { box.innerHTML = `<li class="muted">Search unavailable. Click the map instead.</li>`; }
   }
   $('#addrBtn').onclick = search;
+
+  // caller's own GPS -> incident pin. Explain first, then let the browser ask; on failure
+  // keep step-by-step help on screen instead of a toast that disappears.
+  const gpsBox = (html) => { $('#gpsBox').innerHTML = html || ''; };
+  async function locateMe(explained = false) {
+    const btn = $('#locBtn');
+    if (btn.classList.contains('busy')) return;
+    if (!explained && (await permissionState()) === 'prompt') {
+      return gpsBox(`<div class="gps-ask"><b>Use this device's location?</b>
+        <p>Your browser will ask for permission. It's only used to drop the incident pin where you are.</p>
+        <div class="gps-help-acts"><button type="button" class="primary" data-gps="retry">Allow &amp; find me</button><button type="button" data-gps="dismiss">Not now</button></div></div>`);
+    }
+    gpsBox(''); btn.classList.add('busy');
+    $('#pinInfo').classList.add('muted'); $('#pinInfo').textContent = 'Finding where you are…';
+    try {
+      const p = await getCurrentLocation();
+      setPin(p.lat, p.lng, null, p.accuracy);
+      map.flyTo([p.lat, p.lng], p.accuracy > 500 ? 14 : 16);
+      const away = distanceKm(p.lat, p.lng, CITY.lat, CITY.lng);
+      if (away > CITY.radiusKm) gpsBox(`<div class="gps-note">You're about <b>${Math.round(away)} km from ${CITY.name}</b>. All units are in ${CITY.name}, so they'd take a long time to reach you. Search a ${CITY.name} address to try a local emergency.</div>`);
+      log(`Caller location found (${accuracyInfo(p.accuracy).label.toLowerCase()})`, 'ok');
+    } catch (err) {
+      if (state.pin) setPin(state.pin.lat, state.pin.lng, state.pin.address, state.pin.accuracy); else { $('#pinInfo').textContent = 'No location yet: click anywhere on the map.'; }
+      gpsBox(helpCardHtml(err));
+      log(escapeHtml(gpsHelp(err).title), 'err');
+    } finally { btn.classList.remove('busy'); }
+  }
+  $('#locBtn').onclick = () => locateMe(false);
+  $('#gpsBox').addEventListener('click', (ev) => {
+    const a = ev.target.closest('[data-gps]')?.dataset.gps;
+    if (a === 'retry') locateMe(true);
+    if (a === 'dismiss') gpsBox('');
+  });
   $('#addr').addEventListener('keydown', (e) => { if (e.key === 'Enter') search(); });
   document.addEventListener('click', (e) => { if (!e.target.closest('.search')) $('#addrResults').classList.remove('open'); });
 
@@ -138,6 +214,8 @@ import { addBaseMap } from './map-base.js';
       const d = await api('/api/dispatch', { method: 'POST', body: JSON.stringify({ lat: pin.lat, lng: pin.lng, type: state.type, severity: state.sev, address: pin.address }) });
       // hand the pulsing pin over to this dispatch, ready for the next incident
       if (pinMarker) { map.removeLayer(pinMarker); pinMarker = null; }
+      if (pinCircle) { map.removeLayer(pinCircle); pinCircle = null; }
+      pinSeq++;
       state.pin = null;
       $('#pinInfo').classList.add('muted'); $('#pinInfo').textContent = 'No location yet: click anywhere on the map.';
       startDispatch(d);
@@ -212,11 +290,13 @@ import { addBaseMap } from './map-base.js';
         ${d.hospital ? `<dt>Hospital</dt><dd>${d.hospital.name}</dd><dt>Beds left</dt><dd>${d.hospital.free_beds}</dd>` : ''}
       </dl>
       ${d.fastestBeatNearest ? `<div class="insight">✓ Beat nearest unit ${d.nearestByDistance} on real road time</div>` : ''}
+      <div class="caller-row" data-k="caller"></div>
       <div class="btn-row"><button class="why">Why this unit?</button><button class="why trk">Tracking link ↗</button></div>
       <div class="trk-url" data-k="trk"></div>`;
     el.querySelector('.why').onclick = () => openModal(d);
     el.querySelector('.trk').onclick = async () => {
-      const url = `${publicBase}/track?id=${d.id}`;
+      const k = d.lite?.trackingKey ? `&key=${encodeURIComponent(d.lite.trackingKey)}` : '';
+      const url = `${publicBase}/track?id=${d.id}${k}`;
       try { await navigator.clipboard.writeText(url); toast('Tracking link copied'); } catch {}
       el.querySelector('[data-k="trk"]').textContent = url;
       window.open(url, '_blank');
@@ -249,8 +329,8 @@ import { addBaseMap } from './map-base.js';
       const legMs = Math.max(5000, (leg.eta * 1000) / speed);
       leg.progress = Math.min(1, leg.progress + dt / legMs);
       const pos = along(leg, leg.progress);
-      e.rec.marker.setLatLng(pos);
-      if (now - e.lastPush > 1000) { e.lastPush = now; rt.pushLocation(e.d.vehicle.id, { lat: pos[0], lng: pos[1], speed: 40, source: 'sim', ts: Date.now() }); }
+      if (!gpsFresh(e.rec)) e.rec.marker.setLatLng(pos);   // the phone's real GPS wins over the simulation
+      if (now - e.lastPush > 1000 && !gpsFresh(e.rec)) { e.lastPush = now; rt.pushLocation(e.d.vehicle.id, { lat: pos[0], lng: pos[1], speed: 40, source: 'sim', ts: Date.now() }); }
       if (now - e.lastEta > 2000) { e.lastEta = now; rt.updateDispatch(e.d.id, { eta_s: Math.round(leg.eta * (1 - leg.progress)), by: 'dashboard' }); }
       q('eta').innerHTML = `${fmtClock(leg.eta * (1 - leg.progress))}<small>${e.phase === 'scene' ? 'to scene' : 'to hospital'}</small>`;
       q('bar').style.width = `${leg.progress * 100}%`;
@@ -280,7 +360,8 @@ import { addBaseMap } from './map-base.js';
     e.rec.moving = false;
     await refreshState().catch(() => {});
     setTimeout(() => {
-      [e.sceneLine, e.hospLine, e.incidentMarker].forEach((l) => l && map.removeLayer(l));
+      [e.sceneLine, e.hospLine, e.incidentMarker, e.callerMarker, e.callerCircle].forEach((l) => l && map.removeLayer(l));
+      e.caller = null;
       e.el.style.transition = 'opacity .5s'; e.el.style.opacity = '0';
       setTimeout(() => { e.el.remove(); delete state.dispatches[e.d.id]; renderKpis(); }, 500);
     }, 6000);
@@ -321,6 +402,38 @@ import { addBaseMap } from './map-base.js';
   function fmtClock(s) { s = Math.max(0, Math.round(s)); return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; }
   function escapeHtml(s) { return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 
+  // ---------------- live GPS from the caller's phone (tracking page) ----------------
+  const callerIcon = (stale) => L.divIcon({ className: '', iconSize: [16, 16], iconAnchor: [8, 8], html: `<div class="caller-dot ${stale ? 'stale' : ''}"></div>` });
+  function showCaller(e, c) {
+    if (typeof c.lat !== 'number' || typeof c.lng !== 'number') return;
+    if (e.caller && c.ts <= e.caller.ts) return;
+    const prev = e.caller;
+    e.caller = { ...c, place: prev?.place ?? null, placeAt: prev?.placeAt ?? null };
+    if (!e.callerMarker) {
+      e.callerMarker = L.marker([c.lat, c.lng], { icon: callerIcon(false), zIndexOffset: 950 }).addTo(map);
+      e.callerCircle = L.circle([c.lat, c.lng], { radius: Math.min(c.accuracy || 0, 3000), color: '#4da3ff', weight: 1, dashArray: '4 4', fillOpacity: 0.1 }).addTo(map);
+      log(`The caller for <b>${e.d.vehicle.callsign}</b> is sharing their live location`, 'ok');
+    } else { e.callerMarker.setLatLng([c.lat, c.lng]); e.callerCircle.setLatLng([c.lat, c.lng]).setRadius(Math.min(c.accuracy || 0, 3000)); }
+    if (!e.caller.placeAt || distanceKm(c.lat, c.lng, e.caller.placeAt[0], e.caller.placeAt[1]) > 0.04) {
+      e.caller.placeAt = [c.lat, c.lng];
+      placeName(c.lat, c.lng).then((name) => { if (e.caller && name) { e.caller.place = name; renderCaller(e); } });
+    }
+    renderCaller(e);
+  }
+  function renderCaller(e) {
+    const c = e.caller; if (!c || !e.callerMarker) return;
+    const quiet = Date.now() - c.ts > 20000;
+    const fromPin = distanceKm(c.lat, c.lng, e.d.incident.lat, e.d.incident.lng) * 1000;
+    const where = fromPin < 30 ? 'right at the pin' : `${distanceWords(fromPin)} from the pin`;
+    const near = c.place ? ` · near ${escapeHtml(c.place)}` : '';
+    e.callerMarker.setIcon(callerIcon(quiet));
+    e.callerMarker.bindPopup(`<b>Caller</b>${c.place ? `<br>Near ${escapeHtml(c.place)}` : ''}<br>${where}<br><span style="color:#8a97ad">${accuracyInfo(c.accuracy).label} · ${quiet ? 'last seen' : 'updated'} ${agoWords(c.ts)}</span>`);
+    e.el.querySelector('[data-k="caller"]').innerHTML = quiet
+      ? `📍 Caller's location went quiet · last seen <b>${agoWords(c.ts)}</b>${near}`
+      : `📍 Caller is <b>${where}</b>${near} · ${agoWords(c.ts)}`;
+  }
+  setInterval(() => Object.values(state.dispatches).forEach(renderCaller), 5000);
+
   // ---------------- live GPS from driver phones ----------------
   const PHASE = { en_route_scene: ['scene', 'tag scene', 'En route'], on_scene: ['onscene', 'tag onscene', 'On scene'], en_route_hospital: ['hosp', 'tag hosp', 'To hospital'] };
   const activeFor = (vid) => Object.values(state.dispatches).find((e) => e.d.vehicle.id === vid && e.phase !== 'done');
@@ -333,16 +446,21 @@ import { addBaseMap } from './map-base.js';
   rt.onLocations((vid, l) => {
     if (l.source !== 'gps') return;                 // ignore our own simulated positions
     const rec = state.vehicles[vid]; if (!rec) return;
+    if (l.status === 'offline' || l.status === 'gps_denied') {
+      rec.gpsTs = 0;
+      return;
+    }
     const firstFix = !gpsFresh(rec);
-    rec.gpsTs = Date.now();
-    rec.marker.setLatLng([l.lat, l.lng]);
+    rec.gpsTs = l.timestamp || Date.now();
+    rec.marker.setLatLng([l.latitude, l.longitude]);
     const e = activeFor(vid);
-    if (e) { toGpsMode(e, l.demo ? "the driver app (demo GPS)" : "the driver's phone GPS"); rec.marker.setIcon(vehicleIcon(rec.data, true, true)); }
+    if (e) rec.marker.setIcon(vehicleIcon(rec.data, true, true));   // control passes to the driver once the app confirms the job
     else if (firstFix) { rec.marker.setIcon(vehicleIcon(rec.data, false, true)); log(`${rec.data.callsign} driver came online with live GPS`, 'ok'); }
   });
   rt.onDispatches((x) => {
     const e = state.dispatches[x.id];
     if (!e || e.phase === 'done') return;
+    if (x.caller) showCaller(e, x.caller);
     if (x.by === 'driver') toGpsMode(e, 'the driver app');
     if (e.mode !== 'gps') return;
     const q = (k) => e.el.querySelector(`[data-k="${k}"]`);

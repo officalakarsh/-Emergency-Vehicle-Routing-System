@@ -3,26 +3,62 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
-  <meta name="theme-color" content="#0b0f17" />
-  <title>EVRS Driver</title>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="vendor/leaflet/leaflet.css" />
+  <meta name="theme-color" content="#070a10" />
+  <title>EVRS Driver · Live Navigation</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="vendor/maplibre/maplibre-gl.css" />
   <link rel="stylesheet" href="mobile.css" />
 </head>
 <body>
   <div class="screen">
-    <div class="topbar">
-      <div class="logo">+</div>
-      <div><b>EVRS Driver</b><small id="unitLabel">Not on shift</small></div>
-      <span id="gpsPill" class="pill"><i></i>GPS OFF</span>
-    </div>
     <div id="map"></div>
-    <div class="sheet">
+
+    <!-- Floating Top HUD -->
+    <div class="hud-top">
+      <div class="topbar">
+        <div class="logo">+</div>
+        <div class="title">
+          <b>EVRS Driver</b>
+          <small id="unitLabel">Select unit to start</small>
+        </div>
+        <div class="pills">
+          <span id="connPill" class="pill"><i></i>SYNC</span>
+          <span id="gpsPill" class="pill"><i></i>GPS OFF</span>
+        </div>
+      </div>
+
+      <div id="navBanner" class="nav-banner hidden">
+        <div id="bannerIco" class="dir-ico">↑</div>
+        <div class="bn-main">
+          <b id="bannerTitle">Navigating</b>
+          <small id="bannerSub">Waiting for destination</small>
+        </div>
+      </div>
+    </div>
+
+    <!-- Floating Right Map Controls -->
+    <div class="map-ctrls">
+      <button id="modeBtn" class="fab active" title="Switch North-up / Heading-up">
+        <span id="modeIcon" class="fab-label">HDG</span>
+      </button>
+      <button id="recenterBtn" class="fab active" title="Recenter on vehicle">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+          <circle cx="12" cy="12" r="3.5" />
+          <path d="M12 2v3.5M12 18.5V22M2 12h3.5M18.5 12H22" />
+        </svg>
+      </button>
+      <button id="zoomInBtn" class="fab" title="Zoom in">+</button>
+      <button id="zoomOutBtn" class="fab" title="Zoom out">−</button>
+    </div>
+
+    <!-- Floating Bottom Sheet -->
+    <div id="sheetWrap" class="sheet">
       <div class="handle"></div>
       <div id="sheet"></div>
     </div>
   </div>
-  <script src="vendor/leaflet/leaflet.js"></script>
+
+  <script src="vendor/maplibre/maplibre-gl.js"></script>
   <script type="module" src="driver.js"></script>
 </body>
 </html>

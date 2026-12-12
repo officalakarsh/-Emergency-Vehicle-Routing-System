@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark" class="sos-page">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#07080b" />
+  <title>Report an emergency · EVRS Jaipur</title>
+  <script>document.documentElement.dataset.theme = localStorage.getItem('evrs-theme') || 'dark';</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="vendor/maplibre/maplibre-gl.css" />
+  <link rel="stylesheet" href="studio.css" />
+  <link rel="stylesheet" href="ops-traffic.css" />
+</head>
+<body>
+  <main class="sos">
+    <header class="top">
+      <div class="mark" aria-hidden="true"><span></span></div>
+      <div class="word"><b>Report an emergency</b><small>Jaipur · help is sent to where you are</small></div>
+      <button id="themeBtn" class="ghost-icon" title="Switch light / dark" style="margin-left:auto">
+        <svg class="moon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>
+        <svg class="sun" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+      </button>
+    </header>
+
+    <div class="call112" role="note">
+      <span class="ph" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/></svg></span>
+      <div>
+        In a real emergency in India, call <a href="tel:112">112</a> (or <a href="tel:108">108</a> for an ambulance).
+        <div class="nums"><a href="tel:112">Call 112</a><a href="tel:108">Call 108 · Ambulance</a></div>
+      </div>
+    </div>
+
+    <div id="flow">
+      <section class="card" id="step1" style="margin-bottom:14px">
+        <h2 class="step-h"><span class="n">1</span>Where are you?</h2>
+        <button id="gpsBtn" class="big-btn primary" type="button">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3.2"/><circle cx="12" cy="12" r="7.5"/><path d="M12 1.5v3M12 19.5v3M1.5 12h3M19.5 12h3"/></svg>
+          <span id="gpsLabel">Use my location</span>
+        </button>
+        <div id="gpsBox"></div>
+        <div class="or">or type the address</div>
+        <div class="search">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input id="addr" type="search" inputmode="search" placeholder="Street, area or landmark" autocomplete="off" aria-label="Search for an address" />
+          <ul id="addrResults" class="results" role="listbox"></ul>
+        </div>
+        <div id="where" class="where" aria-live="polite"></div>
+        <div id="miniMap" class="mini-map hidden">
+          <div id="map"></div>
+          <div class="note glass">Drag the pin to the exact spot</div>
+        </div>
+      </section>
+
+      <section class="card" id="step2" style="margin-bottom:14px">
+        <h2 class="step-h"><span class="n">2</span>What happened?</h2>
+        <div class="kinds" id="kinds" role="group" aria-label="Type of emergency">
+          <button class="kind" type="button" data-type="cardiac" aria-pressed="false"><span class="em" aria-hidden="true">❤️</span><span>Heart problem<small>chest pain, collapse</small></span></button>
+          <button class="kind" type="button" data-type="trauma" aria-pressed="false"><span class="em" aria-hidden="true">🩹</span><span>Injury<small>fall, cut, bleeding</small></span></button>
+          <button class="kind" type="button" data-type="accident" aria-pressed="false"><span class="em" aria-hidden="true">🚗</span><span>Road accident<small>vehicle crash</small></span></button>
+          <button class="kind" type="button" data-type="medical" aria-pressed="false"><span class="em" aria-hidden="true">🤒</span><span>Feeling unwell<small>breathing, fever, pain</small></span></button>
+          <button class="kind" type="button" data-type="burns" aria-pressed="false"><span class="em" aria-hidden="true">♨️</span><span>Burns<small>heat, chemical</small></span></button>
+          <button class="kind" type="button" data-type="fire" aria-pressed="false"><span class="em" aria-hidden="true">🔥</span><span>Fire<small>building, vehicle, smoke</small></span></button>
+          <button class="kind" type="button" data-type="crime" aria-pressed="false"><span class="em" aria-hidden="true">🛡️</span><span>Crime / danger<small>attack, threat, theft in progress</small></span></button>
+        </div>
+        <label class="field">Your name (optional)
+          <input id="name" type="text" maxlength="60" autocomplete="name" placeholder="So the crew can ask for you" />
+        </label>
+      </section>
+
+      <section class="card" id="step3">
+        <h2 class="step-h"><span class="n">3</span>Send help</h2>
+        <p id="summary" class="summary">Tell us where you are and what happened.</p>
+        <div id="sendErr" class="alert" role="alert"></div>
+        <button id="sendBtn" class="send" type="button" disabled><span class="label">Send help</span><span class="spinner"></span></button>
+        <p class="fine">The nearest free unit is sent straight away. Your location (and name, if given) is sent to the control room and the responding crew.</p>
+      </section>
+    </div>
+
+    <div id="result" hidden></div>
+  </main>
+
+  <script src="vendor/maplibre/maplibre-gl.js"></script>
+  <script type="module" src="sos.js"></script>
+</body>
+</html>
